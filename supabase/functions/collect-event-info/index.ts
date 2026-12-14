@@ -1685,7 +1685,15 @@ Deno.serve(async (req: Request) => {
   let semanticDuplicatesMerged = 0;
   const semanticDuplicateMerges: Array<{ source_name: string; schedule_id: string; kept_title: string; removed_title: string; reason: string }> = [];
   const sourceStageDiagnostics: Array<Record<string, unknown>> = [];
-  const previewOnly = true;
+  let previewOnly = false;
+  try {
+    const body = await req.json();
+    if (body && typeof body === "object" && (body as Record<string, unknown>).preview_only === true) {
+      previewOnly = true;
+    }
+  } catch {
+    // Empty or non-JSON request body defaults to previewOnly = false.
+  }
   const sourceDiagnostics: Array<{
     source_name: string;
     page_url: string;
@@ -1734,14 +1742,12 @@ Deno.serve(async (req: Request) => {
     content: string;
     source_url: string;
     is_faq?: boolean;
-    decision: "would_insert" | "duplicate";
+    decision: "would_insert" | "inserted" | "duplicate";
     duplicate_reason?: string;
     matched_existing?: { title: string; content: string };
   }> = [];
   const errors: string[] = [];
-
-  // Safety lock: this test build is preview-only regardless of request body.
-  // No event_info_items inserts or source last_checked_at updates can occur.
+  const skippedReasons: string[] = [];
 
   try {
     const { data: sources, error: sourceError } = await supabase
@@ -1754,7 +1760,7 @@ Deno.serve(async (req: Request) => {
     for (const source of (sources ?? []) as Source[]) {
       if (isInstagramUrl(source.source_url)) {
         skippedSources++;
-        errors.push(`${source.source_name}: Instagram은 로그인/동적 페이지 제한으로 자동 수집을 건너뛰었습니다.`);
+        skippedReasons.push(`${source.source_name}: Instagram은 로그인/동적 페이지 제한으로 자동 수집을 건너뛰었습니다.`);
         continue;
       }
 
@@ -1916,6 +1922,14 @@ Deno.serve(async (req: Request) => {
         const existingRows = existing ?? [];
         const seenCandidateKeys = new Set<string>();
         const seenCandidates: Candidate[] = [];
+        const itemsToInsert: Array<{
+          schedule_id: string;
+          source_id: string;
+          category: Category;
+          title: string;
+          content: string;
+          source_url: string;
+        }> = [];
         for (const item of candidates) {
           const key = candidateKey(item.category, item.title, item.content);
           const alreadySeen = seenCandidateKeys.has(key);
@@ -1957,6 +1971,14 @@ Deno.serve(async (req: Request) => {
 
           seenCandidateKeys.add(key);
           seenCandidates.push(item);
+          itemsToInsert.push({
+            schedule_id: source.schedule_id,
+            source_id: source.id,
+            category: item.category,
+            title: item.title,
+            content: item.content,
+            source_url: item.source_url,
+          });
           candidatePreviews.push({
             source_name: source.source_name,
             schedule_id: source.schedule_id,
@@ -1967,12 +1989,25 @@ Deno.serve(async (req: Request) => {
             content: item.content,
             source_url: item.source_url,
             is_faq: item.is_faq === true,
-            decision: "would_insert",
+            decision: previewOnly ? "would_insert" : "inserted",
           });
         }
 
-        // Deliberately preview-only: do not insert event_info_items and do not
-        // update event_info_sources.last_checked_at in this collector build.
+        if (!previewOnly) {
+          if (itemsToInsert.length > 0) {
+            const { error: insertError } = await supabase
+              .from("event_info_items")
+              .insert(itemsToInsert);
+            if (insertError) throw insertError;
+            itemsFound += itemsToInsert.length;
+          }
+
+          const { error: sourceUpdateError } = await supabase
+            .from("event_info_sources")
+            .update({ last_checked_at: new Date().toISOString() })
+            .eq("id", source.id);
+          if (sourceUpdateError) throw sourceUpdateError;
+        }
       } catch (error) {
         errors.push(`${source.source_name}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -2022,7 +2057,8 @@ Deno.serve(async (req: Request) => {
       related_page_limit: MAX_RELATED_PAGES,
       faq_answer_block_limit: MAX_FAQ_ANSWER_BLOCKS,
       candidate_limit_per_source: MAX_CANDIDATES_PER_SOURCE,
-      collector_version: "v74",
+      collector_version: "v75",
+      skipped_reasons: skippedReasons,
       errors,
     });
   } catch (error) {
