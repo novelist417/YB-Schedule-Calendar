@@ -1,0 +1,27 @@
+name: Deploy collect-event-info (Test)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/functions/collect-event-info/**"
+  workflow_dispatch:
+
+jobs:
+  deploy-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy collect-event-info to Test Project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase functions deploy collect-event-info --project-ref glzflxpogjwmdvssenpt --use-api
