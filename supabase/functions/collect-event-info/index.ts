@@ -1497,10 +1497,17 @@ function dedupeCandidateNoise(candidates: Candidate[]): Candidate[] {
         const preferredCategory = existing.category === "기타" && item.category !== "기타"
           ? item.category
           : existing.category;
-        const fullerItem = normalizeForCompare(item.content).length > normalizeForCompare(existing.content).length
-          ? item
-          : existing;
-        kept[repeatedIndex] = { ...fullerItem, category: preferredCategory };
+        const existingIsQ = /^Q\s*\d+\b/i.test(existing.title);
+        const itemIsQ = /^Q\s*\d+\b/i.test(item.title);
+        const existingLen = normalizeForCompare(existing.content).length;
+        const itemLen = normalizeForCompare(item.content).length;
+        let chosenItem = existing;
+        if (itemIsQ && !existingIsQ) {
+          chosenItem = item;
+        } else if (existingIsQ === itemIsQ && itemLen > existingLen * 1.15 && itemLen - existingLen >= 40) {
+          chosenItem = item;
+        }
+        kept[repeatedIndex] = { ...chosenItem, category: preferredCategory };
         continue;
       }
     }
@@ -2015,7 +2022,7 @@ Deno.serve(async (req: Request) => {
       related_page_limit: MAX_RELATED_PAGES,
       faq_answer_block_limit: MAX_FAQ_ANSWER_BLOCKS,
       candidate_limit_per_source: MAX_CANDIDATES_PER_SOURCE,
-      collector_version: "v73",
+      collector_version: "v74",
       errors,
     });
   } catch (error) {
