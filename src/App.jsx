@@ -39,11 +39,268 @@ const EMPTY_FORM = {
 }
 
 const DETAIL_TAB_CONFIG = [
-  { key: 'basic', label: '기본 정보', categories: ['예매'] },
-  { key: 'transport', label: '교통·주차', categories: ['주차', '교통', '셔틀'] },
-  { key: 'entry', label: '입장·유의사항', categories: ['입장', '취소/변경'] },
-  { key: 'etc', label: 'FAQ·기타', categories: ['기타'] },
+  { key: 'basic', label: '기본 정보', categories: ['예매'], hint: '일시·장소, 행사 운영시간 및 예매 핵심 안내' },
+  { key: 'transport', label: '교통·주차', categories: ['주차', '교통', '셔틀'], hint: '주차장, 대중교통, 셔틀버스 안내' },
+  { key: 'entry', label: '입장·유의사항', categories: ['입장', '취소/변경'], hint: '티켓부스·입장 기준, 반입물품, 취소·환불 안내' },
+  { key: 'etc', label: 'FAQ·기타', categories: ['기타'], hint: '물품보관·현장 시설 및 기타 안내' },
 ]
+
+function normalizeInfoCompare(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+    .trim()
+}
+
+function cleanEventInfoContent(rawContent) {
+  return String(rawContent || '')
+    .replace(/^(?:답변|질문|A|Q)\s*[:.]\s*/gi, '')
+    .replace(/\s*\+\s*/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function isGenericInfoTitle(title) {
+  const normalized = String(title || '').replace(/\s+/g, ' ').trim()
+  return /^(?:예매\s*확인|예매\s*안내|예매\s*및\s*티켓\s*안내|티켓\s*안내|입장\s*안내|입장\s*및\s*관람\s*안내|행사\s*이용\s*안내|기타\s*안내|이용\s*안내|유의\s*사항|주의\s*사항|공지\s*사항|안내)$/i.test(normalized)
+}
+
+function deriveSpecificTopicFromText(text, category) {
+  const value = String(text || '')
+  const rules = [
+    [/(예매처|예매\s*링크|티켓\s*링크|https?:\/\/)/i, '예매처 및 예매 링크'],
+    [/(예매\s*오픈|예매\s*시작|판매\s*시작|접수\s*시작|사전\s*예약\s*기간)/i, '예매 오픈·접수 일정'],
+    [/(티켓\s*양도|대리\s*수령|대리수령)/i, '티켓 양도·대리 수령 제한'],
+    [/(실물\s*티켓|티켓\s*배송|우편\s*배송)/i, '실물 티켓·배송 안내'],
+    [/(모바일\s*티켓|모바일티켓|QR\s*코드|바코드)/i, '모바일 티켓 확인 방법'],
+    [/(예매\s*내역|예매\s*번호|예매\s*확인|마이페이지|입금\s*확인)/i, '예매 내역·확인 방법'],
+    [/(1인당|매수\s*제한|몇\s*매|구매\s*제한)/i, '1인당 예매 매수 제한'],
+    [/(현장\s*구매|현장\s*판매|잔여\s*수량|잔여\s*티켓)/i, '현장 티켓 구매 안내'],
+    [/(티켓\s*가격|얼리버드|권종|\d[\d,]*\s*원)/i, '티켓 가격·권종 안내'],
+    [/(지정석|좌석\s*번호|스탠딩)/i, '좌석·구역 안내'],
+    [/(취소\s*수수료|환불|예매\s*취소|참가\s*취소|취소\s*및\s*변경)/i, '예매 취소·환불 기준'],
+    [/(재입장)/i, '재입장 가능 여부'],
+    [/(신분증|신분\s*확인|본인\s*확인|본인\s*인증|본인\s*명의)/i, '신분증·본인 확인 기준'],
+    [/(할인\s*대상|증빙\s*서류|증빙서류)/i, '할인 대상 증빙서류 안내'],
+    [/(관람\s*연령|무료\s*입장|미취학|어린이|보호자)/i, '관람 연령·무료 입장 기준'],
+    [/(티켓부스|티켓\s*부스)/i, '티켓부스 운영·수령 안내'],
+    [/(입장\s*팔찌|손목\s*밴드|손목밴드)/i, '입장 팔찌 수령·착용 안내'],
+    [/(반입\s*금지|금지\s*물품|보안\s*검색|보안검색)/i, '반입 금지 물품·보안검색'],
+    [/(반입\s*가능)/i, '반입 가능 물품 안내'],
+    [/(취식|음식물|음료|주류)/i, '음식물 반입·취식 기준'],
+    [/(반려\s*동물|애완\s*동물|반려견)/i, '반려동물 동반 여부'],
+    [/(우천|우산|우비|기상\s*악화)/i, '우천 시 운영·우산 안내'],
+    [/(촬영|사진|영상|생중계|삼각대)/i, '사진·영상 촬영 기준'],
+    [/(물품\s*보관|보관소|캐비닛|짐\s*보관)/i, '물품보관소 이용 안내'],
+    [/(분실물|습득물)/i, '분실물 보관·문의 안내'],
+    [/(수유실)/i, '수유실 이용 안내'],
+    [/(장애인|노약자|휠체어|목발|배리어프리)/i, '배리어프리·휠체어 안내'],
+    [/(의료\s*부스|의무실|응급|구급|대피)/i, '의료부스·안전 대피 안내'],
+    [/(주차장.*위치|주차.*위치|주차\s*가능|주차\s*공간)/i, '주차장 위치·이용 안내'],
+    [/(주차\s*요금|주차비|무료\s*주차|유료\s*주차)/i, '주차 요금 안내'],
+    [/(셔틀|순환버스).*(탑승|정류장|위치)/i, '셔틀버스 탑승 위치 안내'],
+    [/(셔틀|순환버스)/i, '셔틀버스 운행 안내'],
+    [/(대중교통|지하철|시내버스|버스|오시는\s*길)/i, '대중교통·오시는 길 안내'],
+  ]
+  for (const [pattern, label] of rules) {
+    if (pattern.test(value)) return label
+  }
+  if (category === '예매') return '예매·티켓 이용 안내'
+  return ''
+}
+
+function cleanEventInfoTitle(rawTitle, content, category) {
+  let title = String(rawTitle || '')
+    .replace(/^Q\s*\d*\s*[.:)]?\s*/i, '')
+    .replace(/^질문\s*[:.]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const hadQuestionForm =
+    /[?？]\s*$/.test(title) ||
+    /(?:인가요|한가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
+
+  if (isGenericInfoTitle(title)) {
+    const contentTopic = deriveSpecificTopicFromText(content, category)
+    if (contentTopic) return contentTopic
+  }
+
+  if (hadQuestionForm) {
+    const matchedTopic = deriveSpecificTopicFromText(`${title} ${content}`, category)
+    if (matchedTopic) return matchedTopic
+  }
+
+  if (hadQuestionForm) {
+    title = title
+      .replace(/\s*안내\s*[?？]?\s*$/i, '')
+      .replace(/[?？]\s*$/g, '')
+      .trim()
+
+    if (/(?:가능한가요|가능할까요|가능합니까|가능하나요|되나요|될까요)\s*$/i.test(title)) {
+      title = title
+        .replace(/\s*(?:이|가)?\s*(?:가능한가요|가능할까요|가능합니까|가능하나요|되나요|될까요)\s*$/i, '')
+        .trim()
+      return title ? `${title} 가능 여부` : '이용 가능 여부'
+    }
+    if (/(?:필요한가요|필요하나요|있어야\s*하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:이|가)?\s*(?:필요한가요|필요하나요|있어야\s*하나요)\s*$/i, '').trim()
+      return title ? `${title} 필요 여부` : '준비물 안내'
+    }
+    if (/(?:있나요|있을까요|있습니까|없나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:이|가)?\s*(?:있나요|있을까요|있습니까|없나요)\s*$/i, '').trim()
+      return title ? `${title} 유무·안내` : '시설·이용 안내'
+    }
+    if (/(?:무엇인가요|뭐가\s*있나요|어떤\s*것이\s*있나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:무엇인가요|뭐가\s*있나요|어떤\s*것이\s*있나요)\s*$/i, '').trim()
+      return title ? `${title} 안내` : '상세 안내'
+    }
+    if (/(?:어디인가요|어디에\s*있나요|어디서\s*하나요|어디에\s*위치하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:어디인가요|어디에\s*있나요|어디서\s*하나요|어디에\s*위치하나요)\s*$/i, '').trim()
+      return title ? `${title} 위치 안내` : '위치 안내'
+    }
+    if (/(?:언제인가요|언제까지인가요|언제부터인가요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:언제인가요|언제까지인가요|언제부터인가요)\s*$/i, '').trim()
+      return title ? `${title} 일정·시간` : '일정·시간 안내'
+    }
+    if (/(?:얼마인가요|얼마나\s*하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:얼마인가요|얼마나\s*하나요)\s*$/i, '').trim()
+      return title ? `${title} 요금 안내` : '요금 안내'
+    }
+    if (/어떻게\s*(?:되나요|하나요|이용하나요|확인하나요|찾아가나요|가나요|받나요|수령하나요|신청하나요|구매하나요)\s*$/i.test(title)) {
+      const actionNoun = /확인/.test(title)
+        ? '확인 방법'
+        : /수령|받나요/.test(title)
+          ? '수령 방법'
+          : /신청/.test(title)
+            ? '신청 방법'
+            : /구매/.test(title)
+              ? '구매 방법'
+              : /찾아가|가나요/.test(title)
+                ? '찾아가는 방법'
+                : '이용 방법'
+      title = title
+        .replace(/\s*(?:은|는|을|를)?\s*어떻게\s*(?:되나요|하나요|이용하나요|확인하나요|찾아가나요|가나요|받나요|수령하나요|신청하나요|구매하나요)\s*$/i, '')
+        .trim()
+      return title ? `${title} ${actionNoun}` : actionNoun
+    }
+    if (/(?:언제|몇\s*시).{0,10}(?:시작|오픈|마감|종료|끝나)/i.test(title)) {
+      const cleaned = title
+        .replace(/\s*(?:은|는|이|가)?\s*(?:언제|몇\s*시(?:에|부터|까지)?)\s*/gi, ' ')
+        .replace(/\s*(?:시작하나요|시작되나요|오픈하나요|마감하나요|종료되나요|끝나나요)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (/마감|종료|끝나/.test(title)) return cleaned ? `${cleaned} 종료·마감 시간` : '종료·마감 시간'
+      return cleaned ? `${cleaned} 시작 시간` : '시작 시간 안내'
+    }
+    title = title
+      .replace(/(?:인가요|한가요|되나요|하나요|있나요|없나요|주나요|받나요|보나요|할까요|될까요|인가|한가|나요|까요|습니까|ㅂ니까)\s*$/i, '')
+      .trim()
+    return title ? `${title} 안내` : '상세 안내'
+  }
+
+  return title || '안내'
+}
+
+function buildShortSnippet(content, excludeTitle) {
+  const firstLine = String(content || '')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .find(Boolean) || ''
+  let snippet = firstLine
+    .replace(/^[-·•*※]\s*/, '')
+    .replace(/^(?:예매\s*확인|안내)\s*[:：-]?\s*/i, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!snippet) return ''
+  if (excludeTitle && snippet.startsWith(excludeTitle)) {
+    snippet = snippet.slice(excludeTitle.length).replace(/^[\s:：·-]+/, '').trim()
+  }
+  if (!snippet) return ''
+  const firstClause = snippet.split(/[.!?。]\s+/)[0].trim()
+  const base = firstClause.length >= 6 ? firstClause : snippet
+  if (base.length <= 24) return base
+  const sliced = base.slice(0, 24)
+  const lastSpace = sliced.lastIndexOf(' ')
+  return `${(lastSpace >= 10 ? sliced.slice(0, lastSpace) : sliced).trim()}…`
+}
+
+function isCoreScheduleInfoItem(item) {
+  const category = String(item?.category || '').trim()
+  if (category !== '기타') return false
+  const title = String(item?.title || '')
+  if (/(물품\s*보관|보관소|수유실|의무실|의료|F\s*&\s*B|푸드|셔틀|주차)/i.test(title)) {
+    return false
+  }
+  return /(행사\s*일정|공연\s*시간|공연시간|라이브\s*공연|타임\s*테이블|타임테이블|프로그램\s*일정|페스티벌\s*운영\s*시간|페스티벌\s*운영시간|행사장\s*운영\s*시간|행사장\s*운영시간|운영\s*일정|개장\s*시간)/i.test(title)
+}
+
+function prepareEventInfoItems(rawItems) {
+  if (!Array.isArray(rawItems) || !rawItems.length) return []
+  const cleaned = rawItems.map((item) => {
+    const content = cleanEventInfoContent(item.content)
+    const displayTitle = cleanEventInfoTitle(item.title, content, item.category)
+    return {
+      ...item,
+      content,
+      displayTitle,
+      _contentKey: normalizeInfoCompare(content),
+    }
+  })
+
+  // 동일/포함 중복 내용 제거
+  const deduped = []
+  for (const item of cleaned) {
+    const existingIdx = deduped.findIndex((kept) => {
+      if (kept.category !== item.category) return false
+      if (!kept._contentKey || !item._contentKey) return false
+      if (kept._contentKey === item._contentKey) return true
+      if (
+        kept.displayTitle === item.displayTitle &&
+        (kept._contentKey.includes(item._contentKey) || item._contentKey.includes(kept._contentKey))
+      ) {
+        return true
+      }
+      return false
+    })
+    if (existingIdx >= 0) {
+      if (item.content.length > deduped[existingIdx].content.length) {
+        deduped[existingIdx] = item
+      }
+      continue
+    }
+    deduped.push(item)
+  }
+
+  // 같은 제목이 여러 개 남아 구분이 안 되는 경우 내용 핵심 키워드로 구분
+  const titleCounts = deduped.reduce((acc, item) => {
+    const key = `${item.category}|${item.displayTitle}`
+    acc[key] = (acc[key] || 0) + 1
+    return acc
+  }, {})
+
+  const finalCounts = {}
+  return deduped.map((item) => {
+    const key = `${item.category}|${item.displayTitle}`
+    let nextTitle = item.displayTitle
+    if (titleCounts[key] > 1) {
+      const snippet = buildShortSnippet(item.content, item.displayTitle)
+      if (snippet) {
+        nextTitle = `${item.displayTitle} · ${snippet}`
+      }
+    }
+    const finalKey = `${item.category}|${nextTitle}`
+    finalCounts[finalKey] = (finalCounts[finalKey] || 0) + 1
+    if (finalCounts[finalKey] > 1 && titleCounts[key] > 1) {
+      nextTitle = `${nextTitle} (${finalCounts[finalKey]})`
+    }
+    return {
+      ...item,
+      displayTitle: nextTitle,
+    }
+  })
+}
 
 const EMPTY_REQUEST_FORM = {
   title: '',
@@ -572,22 +829,29 @@ function App() {
     setEventInfoLoading(false)
   }
 
+  const preparedEventInfoItems = useMemo(
+    () => prepareEventInfoItems(eventInfoItems),
+    [eventInfoItems]
+  )
+
   const groupedEventInfo = useMemo(() => {
     const groups = {
+      basicSchedule: [],
       basic: [],
       transport: [],
       entry: [],
       etc: [],
     }
-    eventInfoItems.forEach((item) => {
+    preparedEventInfoItems.forEach((item) => {
       const cat = String(item?.category || '').trim()
       if (cat === '예매') groups.basic.push(item)
       else if (cat === '주차' || cat === '교통' || cat === '셔틀') groups.transport.push(item)
       else if (cat === '입장' || cat === '취소/변경') groups.entry.push(item)
+      else if (isCoreScheduleInfoItem(item)) groups.basicSchedule.push(item)
       else groups.etc.push(item)
     })
     return groups
-  }, [eventInfoItems])
+  }, [preparedEventInfoItems])
 
   const visibleDetailTabs = useMemo(() => {
     return DETAIL_TAB_CONFIG.filter((tab) => {
@@ -614,7 +878,7 @@ function App() {
 
   function renderEventInfoPanel(items, tabConfig, options = {}) {
     if (!items.length) return null
-    const { headingTitle = '' } = options
+    const { headingTitle = '', showTabHint = false } = options
     const totalCount = items.length
     const useAccordion = totalCount >= 4
     const showSearch = totalCount >= 6
@@ -630,7 +894,7 @@ function App() {
       ...Object.keys(categoryCounts).filter((cat) => !tabConfig.categories.includes(cat)),
     ]
 
-    const showCategoryFilters = showSearch && orderedCategories.length > 1
+    const showCategoryFilters = orderedCategories.length > 1
     const activeCategoryFilter =
       showCategoryFilters && orderedCategories.includes(eventInfoCategoryFilter)
         ? eventInfoCategoryFilter
@@ -643,7 +907,7 @@ function App() {
         return false
       }
       if (!query) return true
-      const title = String(item?.title || '').toLowerCase()
+      const title = String(item?.displayTitle || item?.title || '').toLowerCase()
       const content = String(item?.content || '').toLowerCase()
       return (
         title.includes(query) ||
@@ -693,28 +957,34 @@ function App() {
           </div>
         )}
 
-        {showSearch && (
+        {showTabHint && tabConfig.hint && (
+          <p className="event-info-tab-hint">{tabConfig.hint}</p>
+        )}
+
+        {(showSearch || showCategoryFilters) && (
           <div className="event-info-filter-box">
-            <div className="event-info-search-wrap">
-              <input
-                type="text"
-                className="event-info-search-input"
-                value={eventInfoSearch}
-                onChange={(e) => setEventInfoSearch(e.target.value)}
-                placeholder="제목·내용·카테고리 검색"
-                aria-label={`${tabConfig.label} 안내 검색`}
-              />
-              {eventInfoSearch && (
-                <button
-                  type="button"
-                  className="event-info-search-clear"
-                  onClick={() => setEventInfoSearch('')}
-                  aria-label="검색어 지우기"
-                >
-                  ×
-                </button>
-              )}
-            </div>
+            {showSearch && (
+              <div className="event-info-search-wrap">
+                <input
+                  type="text"
+                  className="event-info-search-input"
+                  value={eventInfoSearch}
+                  onChange={(e) => setEventInfoSearch(e.target.value)}
+                  placeholder="제목·내용·카테고리 검색"
+                  aria-label={`${tabConfig.label} 안내 검색`}
+                />
+                {eventInfoSearch && (
+                  <button
+                    type="button"
+                    className="event-info-search-clear"
+                    onClick={() => setEventInfoSearch('')}
+                    aria-label="검색어 지우기"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
 
             {showCategoryFilters && (
               <div className="event-info-category-chips" role="group" aria-label="카테고리 필터">
@@ -789,7 +1059,7 @@ function App() {
                   >
                     <div className="event-info-card-heading">
                       <span className="event-info-category-badge">{item.category}</span>
-                      <strong className="event-info-card-title">{item.title}</strong>
+                      <strong className="event-info-card-title">{item.displayTitle || item.title}</strong>
                     </div>
                     <span className="event-info-card-chevron" aria-hidden="true">
                       {expanded ? '▴' : '▾'}
@@ -5534,6 +5804,62 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           max-width: 100%;
         }
 
+        .event-info-tab-hint {
+          margin: 0;
+          font-size: 12px;
+          line-height: 1.45;
+          color: #9a9a9a;
+        }
+
+        .detail-quick-guide {
+          margin-top: 16px;
+          padding: 11px 12px;
+          border: 1px solid #2b2b2b;
+          border-radius: 10px;
+          background: #101010;
+        }
+
+        .detail-quick-guide-title {
+          display: block;
+          margin-bottom: 8px;
+          font-size: 12px;
+          font-weight: 700;
+          color: #ddd;
+        }
+
+        .detail-quick-guide-links {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .detail-quick-guide-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 6px 10px;
+          border: 1px solid #353535;
+          border-radius: 999px;
+          background: #181818;
+          color: #e4e4e4;
+          font-family: inherit;
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .detail-quick-guide-chip:hover {
+          border-color: #7b202d;
+          background: #24171a;
+          color: #fff;
+        }
+
+        .detail-quick-guide-chip span {
+          color: #9f9f9f;
+          font-size: 11px;
+        }
+
         .event-info-loading {
           margin: 16px 0 0;
           padding-top: 14px;
@@ -7875,9 +8201,40 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       {eventInfoLoading ? (
                         <p className="event-info-loading">안내 정보를 불러오는 중…</p>
                       ) : (
-                        renderEventInfoPanel(groupedEventInfo.basic, DETAIL_TAB_CONFIG[0], {
-                          headingTitle: '예매 안내',
-                        })
+                        <>
+                          {renderEventInfoPanel(groupedEventInfo.basicSchedule, {
+                            key: 'basicSchedule',
+                            label: '행사 일정·운영 시간',
+                            categories: ['기타'],
+                          }, {
+                            headingTitle: '행사 일정·운영 시간',
+                          })}
+
+                          {renderEventInfoPanel(groupedEventInfo.basic, DETAIL_TAB_CONFIG[0], {
+                            headingTitle: '예매 안내',
+                          })}
+
+                          {visibleDetailTabs.length > 1 && (
+                            <div className="detail-quick-guide">
+                              <strong className="detail-quick-guide-title">상세 안내 바로가기</strong>
+                              <div className="detail-quick-guide-links">
+                                {visibleDetailTabs
+                                  .filter((tab) => tab.key !== 'basic')
+                                  .map((tab) => (
+                                    <button
+                                      type="button"
+                                      key={tab.key}
+                                      className="detail-quick-guide-chip"
+                                      onClick={() => handleDetailTabChange(tab.key)}
+                                    >
+                                      <strong>{tab.label}</strong>
+                                      <span>{tab.categories.join('·')} {(groupedEventInfo[tab.key] || []).length}건 →</span>
+                                    </button>
+                                  ))}
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
 
                       {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
@@ -7982,7 +8339,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </div>
                   ) : (
                     <div className="detail-tab-panel" role="tabpanel">
-                      {renderEventInfoPanel(groupedEventInfo[activeDetailTab] || [], activeTabConfig)}
+                      {renderEventInfoPanel(groupedEventInfo[activeDetailTab] || [], activeTabConfig, {
+                        showTabHint: true,
+                      })}
                     </div>
                   )}
                 </div>
