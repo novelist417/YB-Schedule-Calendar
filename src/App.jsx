@@ -63,50 +63,63 @@ function cleanEventInfoContent(rawContent) {
 
 function isGenericInfoTitle(title) {
   const normalized = String(title || '').replace(/\s+/g, ' ').trim()
-  return /^(?:예매\s*확인|예매\s*안내|예매\s*및\s*티켓\s*안내|티켓\s*안내|입장\s*안내|입장\s*및\s*관람\s*안내|행사\s*이용\s*안내|기타\s*안내|이용\s*안내|유의\s*사항|주의\s*사항|공지\s*사항|안내)$/i.test(normalized)
+  return /^(?:예매\s*확인|예매\s*안내|예매\s*및\s*티켓\s*안내|티켓\s*안내|입장\s*안내|입장\s*및\s*관람\s*안내|행사\s*이용\s*안내|기타\s*안내|이용\s*안내|유의\s*사항|주의\s*사항|공지\s*사항|취소\/변경\s*관련\s*공식\s*안내|입장\s*관련\s*공식\s*안내|안내)$/i.test(normalized)
+}
+
+function isNoiseEventInfoItem(rawTitle, content) {
+  const t = String(rawTitle || '').trim()
+  const c = String(content || '').trim()
+  if (!c) return true
+  if (/자동\s*수집\s*후보\s*[—-]\s*내용\s*확인\s*필요/i.test(c)) return true
+  if (/^전체\s*보기\s*→\s*Q$/i.test(c) || /^전체\s*보기\s*→\s*Q$/i.test(t)) return true
+  if (/주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(t) || /주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(c)) return true
+  return false
 }
 
 function deriveSpecificTopicFromText(text, category) {
   const value = String(text || '')
+  const cat = String(category || '').trim()
   const rules = [
-    [/(예매처|예매\s*링크|티켓\s*링크|https?:\/\/)/i, '예매처 및 예매 링크'],
-    [/(예매\s*오픈|예매\s*시작|판매\s*시작|접수\s*시작|사전\s*예약\s*기간)/i, '예매 오픈·접수 일정'],
-    [/(티켓\s*양도|대리\s*수령|대리수령)/i, '티켓 양도·대리 수령 제한'],
-    [/(실물\s*티켓|티켓\s*배송|우편\s*배송)/i, '실물 티켓·배송 안내'],
-    [/(모바일\s*티켓|모바일티켓|QR\s*코드|바코드)/i, '모바일 티켓 확인 방법'],
-    [/(예매\s*내역|예매\s*번호|예매\s*확인|마이페이지|입금\s*확인)/i, '예매 내역·확인 방법'],
-    [/(1인당|매수\s*제한|몇\s*매|구매\s*제한)/i, '1인당 예매 매수 제한'],
-    [/(현장\s*구매|현장\s*판매|잔여\s*수량|잔여\s*티켓)/i, '현장 티켓 구매 안내'],
-    [/(티켓\s*가격|얼리버드|권종|\d[\d,]*\s*원)/i, '티켓 가격·권종 안내'],
-    [/(지정석|좌석\s*번호|스탠딩)/i, '좌석·구역 안내'],
-    [/(취소\s*수수료|환불|예매\s*취소|참가\s*취소|취소\s*및\s*변경)/i, '예매 취소·환불 기준'],
-    [/(재입장)/i, '재입장 가능 여부'],
-    [/(신분증|신분\s*확인|본인\s*확인|본인\s*인증|본인\s*명의)/i, '신분증·본인 확인 기준'],
-    [/(할인\s*대상|증빙\s*서류|증빙서류)/i, '할인 대상 증빙서류 안내'],
-    [/(관람\s*연령|무료\s*입장|미취학|어린이|보호자)/i, '관람 연령·무료 입장 기준'],
-    [/(티켓부스|티켓\s*부스)/i, '티켓부스 운영·수령 안내'],
-    [/(입장\s*팔찌|손목\s*밴드|손목밴드)/i, '입장 팔찌 수령·착용 안내'],
-    [/(반입\s*금지|금지\s*물품|보안\s*검색|보안검색)/i, '반입 금지 물품·보안검색'],
-    [/(반입\s*가능)/i, '반입 가능 물품 안내'],
-    [/(취식|음식물|음료|주류)/i, '음식물 반입·취식 기준'],
-    [/(반려\s*동물|애완\s*동물|반려견)/i, '반려동물 동반 여부'],
-    [/(우천|우산|우비|기상\s*악화)/i, '우천 시 운영·우산 안내'],
-    [/(촬영|사진|영상|생중계|삼각대)/i, '사진·영상 촬영 기준'],
-    [/(물품\s*보관|보관소|캐비닛|짐\s*보관)/i, '물품보관소 이용 안내'],
-    [/(분실물|습득물)/i, '분실물 보관·문의 안내'],
-    [/(수유실)/i, '수유실 이용 안내'],
-    [/(장애인|노약자|휠체어|목발|배리어프리)/i, '배리어프리·휠체어 안내'],
-    [/(의료\s*부스|의무실|응급|구급|대피)/i, '의료부스·안전 대피 안내'],
-    [/(주차장.*위치|주차.*위치|주차\s*가능|주차\s*공간)/i, '주차장 위치·이용 안내'],
-    [/(주차\s*요금|주차비|무료\s*주차|유료\s*주차)/i, '주차 요금 안내'],
-    [/(셔틀|순환버스).*(탑승|정류장|위치)/i, '셔틀버스 탑승 위치 안내'],
-    [/(셔틀|순환버스)/i, '셔틀버스 운행 안내'],
-    [/(대중교통|지하철|시내버스|버스|오시는\s*길)/i, '대중교통·오시는 길 안내'],
+    [/(탈수\s*증세|호흡\s*곤란|비상\s*상황|응급\s*상황|의료\s*부스|의무실|구급|대피)/i, '의료부스·응급 대응 안내', null],
+    [/(주차장.*위치|주차.*위치|주차\s*가능|주차\s*공간)/i, '주차장 위치·이용 안내', ['주차', '교통', '기타']],
+    [/(주차\s*요금|주차비|무료\s*주차|유료\s*주차)/i, '주차 요금 안내', ['주차', '교통', '기타']],
+    [/(셔틀|순환버스).*(탑승|정류장|위치)/i, '셔틀버스 탑승 위치 안내', ['셔틀', '교통', '기타']],
+    [/(셔틀|순환버스)/i, '셔틀버스 운행 안내', ['셔틀', '교통', '기타']],
+    [/(대중교통|지하철|시내버스|버스|오시는\s*길)/i, '대중교통·오시는 길 안내', ['교통', '주차', '셔틀', '기타']],
+    [/(티켓부스|티켓\s*부스)/i, '티켓부스 운영·수령 안내', null],
+    [/(티켓\s*양도|대리\s*수령|대리수령|직계가족.*양도)/i, '티켓 양도·대리 수령 제한', null],
+    [/(예매처|예매\s*링크|티켓\s*링크|https?:\/\/)/i, '예매처 및 예매 링크', ['예매']],
+    [/(예매\s*오픈|예매\s*시작|판매\s*시작|접수\s*시작|사전\s*예약\s*기간)/i, '예매 오픈·접수 일정', ['예매']],
+    [/(실물\s*티켓|티켓\s*배송|우편\s*배송)/i, '실물 티켓·배송 안내', ['예매', '입장', '기타']],
+    [/(모바일\s*티켓|모바일티켓|QR\s*코드|바코드)/i, '모바일 티켓 확인 방법', null],
+    [/(예매\s*내역|예매\s*번호|예매\s*확인|마이페이지|입금\s*확인)/i, '예매 내역·확인 방법', ['예매']],
+    [/(1인당|매수\s*제한|몇\s*매|구매\s*제한)/i, '1인당 예매 매수 제한', ['예매', '기타']],
+    [/(현장\s*구매|현장\s*판매|잔여\s*수량|잔여\s*티켓)/i, '현장 티켓 구매 안내', null],
+    [/(티켓\s*가격|얼리버드|권종|\d[\d,]*\s*원)/i, '티켓 가격·권종 안내', ['예매']],
+    [/(지정석|좌석\s*번호|스탠딩)/i, '좌석·구역 안내', ['예매', '입장', '기타']],
+    [/(취소\s*수수료|환불|예매\s*취소|참가\s*취소|취소\s*및\s*변경)/i, '예매 취소·환불 기준', ['예매', '취소/변경', '기타']],
+    [/(재입장)/i, '재입장 가능 여부', null],
+    [/(신분증|신분\s*확인|본인\s*확인|본인\s*인증|본인\s*명의)/i, '신분증·본인 확인 기준', null],
+    [/(할인\s*대상|증빙\s*서류|증빙서류)/i, '할인 대상 증빙서류 안내', null],
+    [/(관람\s*연령|무료\s*입장|미취학|어린이|보호자)/i, '관람 연령·무료 입장 기준', null],
+    [/(입장\s*팔찌|손목\s*밴드|손목밴드)/i, '입장 팔찌 수령·착용 안내', null],
+    [/(반입\s*금지|금지\s*물품|보안\s*검색|보안검색)/i, '반입 금지 물품·보안검색', null],
+    [/(반입\s*가능)/i, '반입 가능 물품 안내', null],
+    [/(취식|음식물|음료|주류)/i, '음식물 반입·취식 기준', null],
+    [/(반려\s*동물|애완\s*동물|반려견)/i, '반려동물 동반 여부', null],
+    [/(우천|우산|우비|기상\s*악화)/i, '우천 시 운영·우산 안내', null],
+    [/(촬영|사진|영상|생중계|삼각대)/i, '사진·영상 촬영 기준', null],
+    [/(물품\s*보관|보관소|캐비닛|짐\s*보관)/i, '물품보관소 이용 안내', null],
+    [/(분실물|습득물)/i, '분실물 보관·문의 안내', null],
+    [/(수유실)/i, '수유실 이용 안내', null],
+    [/(장애인|노약자|휠체어|목발|배리어프리)/i, '배리어프리·휠체어 안내', null],
   ]
-  for (const [pattern, label] of rules) {
+  for (const [pattern, label, allowedCategories] of rules) {
+    if (allowedCategories && !allowedCategories.includes(cat)) continue
     if (pattern.test(value)) return label
   }
-  if (category === '예매') return '예매·티켓 이용 안내'
+  if (cat === '예매') return '예매·티켓 이용 안내'
+  if (cat === '취소/변경') return '취소 및 변경 안내'
   return ''
 }
 
@@ -114,12 +127,17 @@ function cleanEventInfoTitle(rawTitle, content, category) {
   let title = String(rawTitle || '')
     .replace(/^Q\s*\d*\s*[.:)]?\s*/i, '')
     .replace(/^질문\s*[:.]\s*/i, '')
+    .replace(/^안내\s+(?=.+안내\s*$)/i, '')
     .replace(/\s+/g, ' ')
     .trim()
 
+  if (/\?\s*\+\s*/.test(title)) {
+    title = title.split(/\s*\+\s*/)[0].trim()
+  }
+
   const hadQuestionForm =
     /[?？]\s*$/.test(title) ||
-    /(?:인가요|한가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
+    /(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
 
   if (isGenericInfoTitle(title)) {
     const contentTopic = deriveSpecificTopicFromText(content, category)
@@ -194,12 +212,12 @@ function cleanEventInfoTitle(rawTitle, content, category) {
       return cleaned ? `${cleaned} 시작 시간` : '시작 시간 안내'
     }
     title = title
-      .replace(/(?:인가요|한가요|되나요|하나요|있나요|없나요|주나요|받나요|보나요|할까요|될까요|인가|한가|나요|까요|습니까|ㅂ니까)\s*$/i, '')
+      .replace(/(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|되나요|하나요|있나요|없나요|주나요|받나요|보나요|할까요|될까요|인가|한가|나요|까요|습니까|ㅂ니까)\s*$/i, '')
       .trim()
     return title ? `${title} 안내` : '상세 안내'
   }
 
-  return title || '안내'
+  return title.replace(/[:：]+$/, '').trim() || '안내'
 }
 
 function buildShortSnippet(content, excludeTitle) {
@@ -212,14 +230,16 @@ function buildShortSnippet(content, excludeTitle) {
     .replace(/^(?:예매\s*확인|안내)\s*[:：-]?\s*/i, '')
     .replace(/https?:\/\/\S+/gi, '')
     .replace(/\s+/g, ' ')
+    .replace(/[:：]+$/, '')
     .trim()
   if (!snippet) return ''
   if (excludeTitle && snippet.startsWith(excludeTitle)) {
     snippet = snippet.slice(excludeTitle.length).replace(/^[\s:：·-]+/, '').trim()
   }
+  snippet = snippet.replace(/[:：]+$/, '').trim()
   if (!snippet) return ''
-  const firstClause = snippet.split(/[.!?。]\s+/)[0].trim()
-  const base = firstClause.length >= 6 ? firstClause : snippet
+  const firstClause = snippet.split(/[.!?。]\s+/)[0].trim().replace(/[:：]+$/, '').trim()
+  const base = firstClause.length >= 4 ? firstClause : snippet
   if (base.length <= 24) return base
   const sliced = base.slice(0, 24)
   const lastSpace = sliced.lastIndexOf(' ')
@@ -238,16 +258,19 @@ function isCoreScheduleInfoItem(item) {
 
 function prepareEventInfoItems(rawItems) {
   if (!Array.isArray(rawItems) || !rawItems.length) return []
-  const cleaned = rawItems.map((item) => {
-    const content = cleanEventInfoContent(item.content)
-    const displayTitle = cleanEventInfoTitle(item.title, content, item.category)
-    return {
-      ...item,
-      content,
-      displayTitle,
-      _contentKey: normalizeInfoCompare(content),
-    }
-  })
+  const cleaned = rawItems
+    .map((item) => {
+      const content = cleanEventInfoContent(item.content)
+      if (isNoiseEventInfoItem(item.title, content)) return null
+      const displayTitle = cleanEventInfoTitle(item.title, content, item.category)
+      return {
+        ...item,
+        content,
+        displayTitle,
+        _contentKey: normalizeInfoCompare(content),
+      }
+    })
+    .filter(Boolean)
 
   // 동일/포함 중복 내용 제거
   const deduped = []
@@ -256,10 +279,9 @@ function prepareEventInfoItems(rawItems) {
       if (kept.category !== item.category) return false
       if (!kept._contentKey || !item._contentKey) return false
       if (kept._contentKey === item._contentKey) return true
-      if (
-        kept.displayTitle === item.displayTitle &&
-        (kept._contentKey.includes(item._contentKey) || item._contentKey.includes(kept._contentKey))
-      ) {
+      const shorter = kept._contentKey.length <= item._contentKey.length ? kept._contentKey : item._contentKey
+      const longer = kept._contentKey.length > item._contentKey.length ? kept._contentKey : item._contentKey
+      if (shorter.length >= 20 && longer.includes(shorter)) {
         return true
       }
       return false
@@ -299,6 +321,31 @@ function prepareEventInfoItems(rawItems) {
       ...item,
       displayTitle: nextTitle,
     }
+  })
+}
+
+function renderContentWithLinks(text) {
+  const str = String(text || '')
+  const parts = str.split(/(https?:\/\/[^\s)<>]+)/gi)
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//i.test(part)) {
+      const cleanUrl = part.replace(/[.,;]+$/, '')
+      const trailing = part.slice(cleanUrl.length)
+      return (
+        <span key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="reference-link inline-external-link"
+          >
+            {cleanUrl} ↗
+          </a>
+          {trailing}
+        </span>
+      )
+    }
+    return part
   })
 }
 
@@ -1068,7 +1115,7 @@ function App() {
 
                   {expanded && (
                     <div className="event-info-card-body">
-                      <p className="event-info-card-content">{item.content}</p>
+                      <p className="event-info-card-content">{renderContentWithLinks(item.content)}</p>
                       {(item.source_url || isAdmin) && (
                         <div className="event-info-card-footer">
                           {item.source_url ? (
