@@ -38,6 +38,13 @@ const EMPTY_FORM = {
   recurrence_day: '',
 }
 
+const DETAIL_TAB_CONFIG = [
+  { key: 'basic', label: '기본 정보', categories: ['예매'] },
+  { key: 'transport', label: '교통·주차', categories: ['주차', '교통', '셔틀'] },
+  { key: 'entry', label: '입장·유의사항', categories: ['입장', '취소/변경'] },
+  { key: 'etc', label: 'FAQ·기타', categories: ['기타'] },
+]
+
 const EMPTY_REQUEST_FORM = {
   title: '',
   request_type: '일정 추가',
@@ -173,6 +180,11 @@ function App() {
   // 일정별 공식 정보 및 관리자 수집 후보 검토
   const [eventInfoItems, setEventInfoItems] = useState([])
   const [eventInfoLoading, setEventInfoLoading] = useState(false)
+  const [detailTab, setDetailTab] = useState('basic')
+  const [eventInfoSearch, setEventInfoSearch] = useState('')
+  const [eventInfoCategoryFilter, setEventInfoCategoryFilter] = useState('전체')
+  const [expandedInfoIds, setExpandedInfoIds] = useState({})
+  const detailSheetRef = useRef(null)
   const [eventReviewRuns, setEventReviewRuns] = useState([])
   const [eventReviewItems, setEventReviewItems] = useState([])
   const [eventReviewDecisions, setEventReviewDecisions] = useState([])
@@ -471,6 +483,10 @@ function App() {
   }, [isAdmin])
 
   useEffect(() => {
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
     loadEventInfoItems(selectedSchedule?.id)
   }, [selectedSchedule?.id])
 
@@ -543,9 +559,9 @@ function App() {
     setEventInfoLoading(true)
     const { data, error } = await supabase
       .from('event_info_items')
-      .select('id, category, title, content, source_url, collected_at')
+      .select('id, category, title, content, source_url, collected_at, review_status')
       .eq('schedule_id', scheduleId)
-      .eq('review_status', 'approved')
+      .or('review_status.eq.approved,review_status.eq.pending,review_status.is.null')
       .order('collected_at', { ascending: false })
     if (error) {
       console.error('일정 정보 불러오기 실패:', error)
@@ -554,6 +570,267 @@ function App() {
       setEventInfoItems(data || [])
     }
     setEventInfoLoading(false)
+  }
+
+  const groupedEventInfo = useMemo(() => {
+    const groups = {
+      basic: [],
+      transport: [],
+      entry: [],
+      etc: [],
+    }
+    eventInfoItems.forEach((item) => {
+      const cat = String(item?.category || '').trim()
+      if (cat === '예매') groups.basic.push(item)
+      else if (cat === '주차' || cat === '교통' || cat === '셔틀') groups.transport.push(item)
+      else if (cat === '입장' || cat === '취소/변경') groups.entry.push(item)
+      else groups.etc.push(item)
+    })
+    return groups
+  }, [eventInfoItems])
+
+  const visibleDetailTabs = useMemo(() => {
+    return DETAIL_TAB_CONFIG.filter((tab) => {
+      if (tab.key === 'basic') return true
+      return (groupedEventInfo[tab.key] || []).length > 0
+    })
+  }, [groupedEventInfo])
+
+  const activeDetailTab = visibleDetailTabs.some((tab) => tab.key === detailTab)
+    ? detailTab
+    : 'basic'
+
+  const activeTabConfig = DETAIL_TAB_CONFIG.find((tab) => tab.key === activeDetailTab) || DETAIL_TAB_CONFIG[0]
+
+  function handleDetailTabChange(nextTabKey) {
+    setDetailTab(nextTabKey)
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
+    if (detailSheetRef.current) {
+      detailSheetRef.current.scrollTop = 0
+    }
+  }
+
+  function renderEventInfoPanel(items, tabConfig, options = {}) {
+    if (!items.length) return null
+    const { headingTitle = '' } = options
+    const totalCount = items.length
+    const useAccordion = totalCount >= 4
+    const showSearch = totalCount >= 6
+
+    const categoryCounts = items.reduce((acc, item) => {
+      const cat = String(item?.category || '기타').trim() || '기타'
+      acc[cat] = (acc[cat] || 0) + 1
+      return acc
+    }, {})
+
+    const orderedCategories = [
+      ...tabConfig.categories.filter((cat) => categoryCounts[cat] > 0),
+      ...Object.keys(categoryCounts).filter((cat) => !tabConfig.categories.includes(cat)),
+    ]
+
+    const showCategoryFilters = showSearch && orderedCategories.length > 1
+    const activeCategoryFilter =
+      showCategoryFilters && orderedCategories.includes(eventInfoCategoryFilter)
+        ? eventInfoCategoryFilter
+        : '전체'
+
+    const query = showSearch ? eventInfoSearch.trim().toLowerCase() : ''
+    const filteredItems = items.filter((item) => {
+      const cat = String(item?.category || '기타').trim() || '기타'
+      if (activeCategoryFilter !== '전체' && cat !== activeCategoryFilter) {
+        return false
+      }
+      if (!query) return true
+      const title = String(item?.title || '').toLowerCase()
+      const content = String(item?.content || '').toLowerCase()
+      return (
+        title.includes(query) ||
+        content.includes(query) ||
+        cat.toLowerCase().includes(query)
+      )
+    })
+
+    const isItemExpanded = (itemId) => {
+      if (!useAccordion) {
+        return expandedInfoIds[itemId] ?? true
+      }
+      return Boolean(expandedInfoIds[itemId])
+    }
+
+    const allFilteredExpanded =
+      useAccordion &&
+      filteredItems.length > 0 &&
+      filteredItems.every((item) => Boolean(expandedInfoIds[item.id]))
+
+    const toggleExpandAll = () => {
+      const targetValue = !allFilteredExpanded
+      setExpandedInfoIds((prev) => {
+        const next = { ...prev }
+        filteredItems.forEach((item) => {
+          next[item.id] = targetValue
+        })
+        return next
+      })
+    }
+
+    const toggleSingleItem = (itemId) => {
+      setExpandedInfoIds((prev) => ({
+        ...prev,
+        [itemId]: !(useAccordion ? Boolean(prev[itemId]) : (prev[itemId] ?? true)),
+      }))
+    }
+
+    const isFiltered = Boolean(query) || activeCategoryFilter !== '전체'
+
+    return (
+      <section className="event-info-section">
+        {headingTitle && (
+          <div className="event-info-section-head">
+            <strong>{headingTitle}</strong>
+            <span>{totalCount}건</span>
+          </div>
+        )}
+
+        {showSearch && (
+          <div className="event-info-filter-box">
+            <div className="event-info-search-wrap">
+              <input
+                type="text"
+                className="event-info-search-input"
+                value={eventInfoSearch}
+                onChange={(e) => setEventInfoSearch(e.target.value)}
+                placeholder="제목·내용·카테고리 검색"
+                aria-label={`${tabConfig.label} 안내 검색`}
+              />
+              {eventInfoSearch && (
+                <button
+                  type="button"
+                  className="event-info-search-clear"
+                  onClick={() => setEventInfoSearch('')}
+                  aria-label="검색어 지우기"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            {showCategoryFilters && (
+              <div className="event-info-category-chips" role="group" aria-label="카테고리 필터">
+                <button
+                  type="button"
+                  className={activeCategoryFilter === '전체' ? 'event-info-chip active' : 'event-info-chip'}
+                  onClick={() => setEventInfoCategoryFilter('전체')}
+                >
+                  전체 {totalCount}
+                </button>
+                {orderedCategories.map((cat) => (
+                  <button
+                    type="button"
+                    key={cat}
+                    className={activeCategoryFilter === cat ? 'event-info-chip active' : 'event-info-chip'}
+                    onClick={() => setEventInfoCategoryFilter(cat)}
+                  >
+                    {cat} {categoryCounts[cat]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {useAccordion && (
+          <div className="event-info-toolbar">
+            <span className="event-info-count">
+              {isFiltered
+                ? `${filteredItems.length} / ${totalCount}개 표시`
+                : `총 ${totalCount}개 안내`}
+            </span>
+            <button
+              type="button"
+              className="event-info-toggle-all"
+              onClick={toggleExpandAll}
+              disabled={filteredItems.length === 0}
+            >
+              {allFilteredExpanded ? '전체 접기' : '전체 펼치기'}
+            </button>
+          </div>
+        )}
+
+        {filteredItems.length === 0 ? (
+          <div className="event-info-empty-filter">
+            <p>검색 조건과 일치하는 안내가 없습니다.</p>
+            <button
+              type="button"
+              className="event-info-reset-filter"
+              onClick={() => {
+                setEventInfoSearch('')
+                setEventInfoCategoryFilter('전체')
+              }}
+            >
+              필터 초기화
+            </button>
+          </div>
+        ) : (
+          <div className="event-info-card-list">
+            {filteredItems.map((item) => {
+              const expanded = isItemExpanded(item.id)
+              return (
+                <article
+                  key={item.id}
+                  className={expanded ? 'event-info-card is-expanded' : 'event-info-card'}
+                >
+                  <button
+                    type="button"
+                    className="event-info-card-header"
+                    onClick={() => toggleSingleItem(item.id)}
+                    aria-expanded={expanded}
+                  >
+                    <div className="event-info-card-heading">
+                      <span className="event-info-category-badge">{item.category}</span>
+                      <strong className="event-info-card-title">{item.title}</strong>
+                    </div>
+                    <span className="event-info-card-chevron" aria-hidden="true">
+                      {expanded ? '▴' : '▾'}
+                    </span>
+                  </button>
+
+                  {expanded && (
+                    <div className="event-info-card-body">
+                      <p className="event-info-card-content">{item.content}</p>
+                      {(item.source_url || isAdmin) && (
+                        <div className="event-info-card-footer">
+                          {item.source_url ? (
+                            <a
+                              href={item.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="reference-link event-info-source-link"
+                            >
+                              출처 확인
+                            </a>
+                          ) : <span />}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="event-info-hide-button"
+                              onClick={() => hideEventInfoItemFromDetail(item)}
+                            >
+                              이 항목 숨기기
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
+    )
   }
 
   async function loadEventReviewQueue() {
@@ -672,6 +949,109 @@ function App() {
     setEventReviewMessage(action === 'approve' ? '기존 항목을 승인했습니다.' : '기존 항목을 제외했습니다.')
     await loadEventReviewQueue()
     if (selectedSchedule?.id === item.schedule_id) await loadEventInfoItems(item.schedule_id)
+  }
+
+  async function hideEventInfoItemFromDetail(item) {
+    if (!isAdmin || !item?.id) return
+    if (!window.confirm('이 안내 항목을 상세 화면에서 숨길까요?')) return
+    const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+      p_item_id: item.id,
+      p_action: 'reject',
+      p_category: String(item.category || '기타').trim(),
+      p_title: String(item.title || '').trim(),
+      p_content: String(item.content || '').trim(),
+      p_source_url: item.source_url || null,
+    })
+    if (error) {
+      console.error('일정 정보 숨김 실패:', error)
+      alert(`숨김 처리하지 못했습니다: ${error.message}`)
+      return
+    }
+    setEventInfoItems((prev) => prev.filter((entry) => entry.id !== item.id))
+  }
+
+  async function approveAllExistingEventInfoItems() {
+    if (!isAdmin || !eventReviewItems.length) return
+    if (!window.confirm(`대기 중인 ${eventReviewItems.length}건의 항목을 한 번에 모두 승인할까요?`)) return
+    setEventReviewMessage(`일괄 승인 처리 중… (0/${eventReviewItems.length})`)
+    let successCount = 0
+    let failCount = 0
+    for (const item of eventReviewItems) {
+      const draft = eventReviewDrafts[`existing-${item.id}`] || item
+      const title = String(draft.title || '').trim()
+      const content = String(draft.content || '').trim()
+      if (!title || !content) {
+        failCount += 1
+        continue
+      }
+      const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+        p_item_id: item.id,
+        p_action: 'approve',
+        p_category: String(draft.category || item.category || '기타').trim(),
+        p_title: title,
+        p_content: content,
+        p_source_url: draft.source_url || item.source_url || null,
+      })
+      if (error) {
+        failCount += 1
+      } else {
+        successCount += 1
+      }
+      setEventReviewMessage(`일괄 승인 처리 중… (${successCount + failCount}/${eventReviewItems.length})`)
+    }
+    setEventReviewMessage(
+      failCount > 0
+        ? `${successCount}건 승인 완료, ${failCount}건 실패했습니다.`
+        : `${successCount}건을 한 번에 승인했습니다.`
+    )
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id) await loadEventInfoItems(selectedSchedule.id)
+  }
+
+  async function approveAllRunCandidates(run, candidates) {
+    if (!isAdmin) return
+    const targets = candidates.filter((candidate) => candidate.decision !== 'duplicate')
+    if (!targets.length) {
+      setEventReviewMessage('승인할 수 있는 신규 후보가 없습니다.')
+      return
+    }
+    if (!window.confirm(`중복을 제외한 ${targets.length}건의 수집 후보를 한 번에 모두 승인할까요?`)) return
+    setEventReviewMessage(`일괄 승인 처리 중… (0/${targets.length})`)
+    let successCount = 0
+    let failCount = 0
+    for (const candidate of targets) {
+      const draft = eventReviewDrafts[candidate.candidate_key] || candidate
+      const title = String(draft.title || '').trim()
+      const content = String(draft.content || '').trim()
+      if (!title || !content) {
+        failCount += 1
+        continue
+      }
+      const { error } = await supabase.rpc('admin_review_event_info_candidate', {
+        p_run_id: run.id,
+        p_candidate_key: candidate.candidate_key,
+        p_action: 'approve',
+        p_schedule_id: candidate.schedule_id,
+        p_source_id: candidate.source_id,
+        p_category: draft.category || candidate.category,
+        p_title: title,
+        p_content: content,
+        p_source_url: candidate.source_url,
+      })
+      if (error) {
+        failCount += 1
+      } else {
+        successCount += 1
+      }
+      setEventReviewMessage(`일괄 승인 처리 중… (${successCount + failCount}/${targets.length})`)
+    }
+    setEventReviewMessage(
+      failCount > 0
+        ? `${successCount}건 승인 완료, ${failCount}건 실패했습니다.`
+        : `${successCount}건을 한 번에 승인했습니다.`
+    )
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id) await loadEventInfoItems(selectedSchedule.id)
   }
 
   async function loadRecurringTitleOverrides() {
@@ -1923,6 +2303,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(targetDate)
     setSelectedSchedules(daySchedules)
     setSelectedSchedule(schedule)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
 
     await loadMemos(
       daySchedules.map(
@@ -1947,11 +2331,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(null)
     setSelectedSchedules([])
     setSelectedSchedule(null)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
   }
 
   function backToScheduleList() {
     setSelectedSchedule(null)
     setEditingMemoId(null)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
   }
 
   // =========================
@@ -5036,6 +5428,478 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
         }
 
+        /* =========================================================
+           일정 상세 모달 탭 & 안내 카드 (YB Black / White / Burgundy)
+           ========================================================= */
+        .schedule-detail-sheet .schedule-item {
+          min-width: 0;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+
+        .schedule-detail-sheet .schedule-item h3,
+        .schedule-detail-sheet .detail-section p {
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .schedule-detail-sheet .sheet-header-title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .schedule-detail-sheet .sheet-header h2 {
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .detail-tabs {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          width: 100%;
+          max-width: 100%;
+          min-width: 0;
+          margin: 14px 0 16px;
+          padding: 0 0 12px;
+          border-bottom: 1px solid #292929;
+          overflow-x: auto;
+          overflow-y: hidden;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+          box-sizing: border-box;
+        }
+
+        .detail-tabs::-webkit-scrollbar {
+          display: none;
+        }
+
+        .detail-tab {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex: 0 0 auto;
+          padding: 7px 12px;
+          border: 1px solid #2e2e2e;
+          border-radius: 999px;
+          background: #1a1a1a;
+          color: #b5b5b5;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 700;
+          line-height: 1.2;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .detail-tab:hover {
+          background: #232323;
+          border-color: #444;
+          color: #fff;
+        }
+
+        .detail-tab.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .detail-tab-count {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 18px;
+          height: 18px;
+          padding: 0 5px;
+          border-radius: 999px;
+          background: #262626;
+          color: #9e9e9e;
+          font-size: 10px;
+          font-weight: 800;
+          box-sizing: border-box;
+        }
+
+        .detail-tab.active .detail-tab-count {
+          background: rgba(9, 9, 9, 0.35);
+          color: #fff;
+        }
+
+        .detail-tab-panel {
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .event-info-loading {
+          margin: 16px 0 0;
+          padding-top: 14px;
+          border-top: 1px solid #292929;
+          font-size: 12px;
+          color: #929292;
+        }
+
+        .event-info-section {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .detail-tab-panel-basic .event-info-section {
+          margin-top: 18px;
+          padding-top: 14px;
+          border-top: 1px solid #292929;
+        }
+
+        .event-info-section-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .event-info-section-head strong {
+          font-size: 14px;
+          color: #fff;
+        }
+
+        .event-info-section-head span {
+          font-size: 11px;
+          color: #929292;
+        }
+
+        .event-info-filter-box {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-search-wrap {
+          position: relative;
+          display: flex;
+          align-items: center;
+          width: 100%;
+          min-width: 0;
+        }
+
+        .event-info-search-input {
+          width: 100%;
+          min-width: 0;
+          height: 38px;
+          padding: 0 34px 0 12px;
+          border: 1px solid #303030;
+          border-radius: 9px;
+          background: #090909;
+          color: #fff;
+          font-family: inherit;
+          font-size: 13px;
+          outline: none;
+          box-sizing: border-box;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .event-info-search-input::placeholder {
+          color: #777;
+        }
+
+        .event-info-search-input:focus {
+          border-color: #7b202d;
+          box-shadow: 0 0 0 2px rgba(123, 32, 45, 0.22);
+        }
+
+        .event-info-search-clear {
+          position: absolute;
+          right: 8px;
+          width: 22px;
+          height: 22px;
+          border: 0;
+          border-radius: 50%;
+          background: #222;
+          color: #bbb;
+          font-size: 14px;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .event-info-search-clear:hover {
+          background: #333;
+          color: #fff;
+        }
+
+        .event-info-category-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .event-info-chip {
+          padding: 5px 10px;
+          border: 1px solid #2f2f2f;
+          border-radius: 999px;
+          background: #101010;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .event-info-chip:hover {
+          border-color: #4a4a4a;
+          color: #fff;
+        }
+
+        .event-info-chip.active {
+          border-color: #7b202d;
+          background: #2a1b20;
+          color: #fff;
+        }
+
+        .event-info-toolbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .event-info-count {
+          font-size: 12px;
+          color: #999;
+        }
+
+        .event-info-toggle-all {
+          padding: 5px 10px;
+          border: 1px solid #363636;
+          border-radius: 8px;
+          background: #1b1b1b;
+          color: #ddd;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .event-info-toggle-all:hover:not(:disabled) {
+          border-color: #7b202d;
+          background: #24171a;
+          color: #fff;
+        }
+
+        .event-info-toggle-all:disabled {
+          opacity: 0.45;
+          cursor: default;
+        }
+
+        .event-info-empty-filter {
+          padding: 18px 14px;
+          border: 1px dashed #2e2e2e;
+          border-radius: 10px;
+          background: #101010;
+          text-align: center;
+        }
+
+        .event-info-empty-filter p {
+          margin: 0 0 10px;
+          font-size: 12px;
+          color: #999;
+        }
+
+        .event-info-reset-filter {
+          padding: 6px 12px;
+          border: 1px solid #7b202d;
+          border-radius: 8px;
+          background: #24171a;
+          color: #fff;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+
+        .event-info-card-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-card {
+          min-width: 0;
+          max-width: 100%;
+          border: 1px solid #2b2b2b;
+          border-radius: 11px;
+          background: #101010;
+          overflow: hidden;
+          transition: border-color 0.15s ease;
+        }
+
+        .event-info-card.is-expanded {
+          border-color: #3a3a3a;
+        }
+
+        .event-info-card-header {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+          width: 100%;
+          min-width: 0;
+          padding: 11px 12px;
+          border: 0;
+          background: transparent;
+          color: #fff;
+          font-family: inherit;
+          text-align: left;
+          cursor: pointer;
+          box-sizing: border-box;
+        }
+
+        .event-info-card-header:hover {
+          background: rgba(255, 255, 255, 0.02);
+        }
+
+        .event-info-card-heading {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 5px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .event-info-category-badge {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 7px;
+          border: 1px solid #59222b;
+          border-radius: 5px;
+          background: #241619;
+          color: #eab0b8;
+          font-size: 10px;
+          font-weight: 700;
+          line-height: 1.3;
+        }
+
+        .event-info-card-title {
+          display: block;
+          width: 100%;
+          font-size: 13px;
+          font-weight: 700;
+          line-height: 1.45;
+          color: #f4f4f4;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-card-chevron {
+          flex: 0 0 auto;
+          padding-top: 2px;
+          font-size: 12px;
+          color: #888;
+        }
+
+        .event-info-card-body {
+          padding: 10px 12px 12px;
+          border-top: 1px solid #222;
+          min-width: 0;
+        }
+
+        .event-info-card-content {
+          margin: 0;
+          font-size: 13px;
+          line-height: 1.65;
+          color: #ddd;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-card-footer {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-top: 8px;
+        }
+
+        .event-info-source-link {
+          display: inline-block;
+          margin-top: 0;
+          font-size: 12px;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-hide-button {
+          padding: 3px 8px;
+          border: 1px solid #353535;
+          border-radius: 6px;
+          background: transparent;
+          color: #999;
+          font-family: inherit;
+          font-size: 11px;
+          cursor: pointer;
+        }
+
+        .event-info-hide-button:hover {
+          border-color: #7b202d;
+          color: #f3b3bc;
+        }
+
+        .detail-admin-actions {
+          flex-wrap: wrap;
+        }
+
+        .detail-admin-actions .review-open-button {
+          margin-left: auto;
+          border-color: #4b232a !important;
+          color: #e8b4bc !important;
+        }
+
+        .detail-admin-actions .review-open-button:hover {
+          border-color: #7b202d !important;
+          background: #2a1b20 !important;
+          color: #fff !important;
+        }
+
+        @media (max-width: 430px) {
+          .detail-tabs {
+            gap: 5px;
+            margin: 12px 0 14px;
+            padding-bottom: 10px;
+          }
+
+          .detail-tab {
+            padding: 6px 10px;
+            font-size: 11.5px;
+          }
+
+          .event-info-card-header {
+            padding: 10px 11px;
+          }
+
+          .event-info-card-body {
+            padding: 9px 11px 11px;
+          }
+
+          .detail-admin-actions .review-open-button {
+            margin-left: 0;
+          }
+        }
+
 .info-back-button {
   display: inline-flex;
   align-items: center;
@@ -5499,7 +6363,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               <div>
                 <p className="page-eyebrow">ADMIN</p>
                 <h1>일정 정보 검토</h1>
-                <p className="page-description">자동 수집 후보를 확인하고 필요한 내용만 수정·승인합니다. 승인된 정보만 일정 상세 화면에 공개됩니다.</p>
+                <p className="page-description">자동 수집된 안내(승인·대기)는 일정 상세 화면에 바로 표시되며, 제외할 항목을 숨기거나 대기 항목을 일괄 승인할 수 있습니다.</p>
               </div>
               <button type="button" className="add-schedule-button" onClick={loadEventReviewQueue} disabled={eventReviewLoading}>새로고침</button>
             </div>
@@ -5507,9 +6371,16 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             {eventReviewLoading ? <div className="empty-list">검토 항목을 불러오는 중…</div> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <section style={{ border: '1px solid var(--border-color, #333)', borderRadius: 12, padding: 14 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
                     <strong>기존 대기 항목</strong>
-                    <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>미검토 {eventReviewItems.length}건</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>미검토 {eventReviewItems.length}건</span>
+                      {eventReviewItems.length > 0 && (
+                        <button type="button" className="save-schedule-button" style={{ width: 'auto', padding: '6px 11px', fontSize: 12 }} onClick={approveAllExistingEventInfoItems}>
+                          전체 한 번에 승인
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {eventReviewItems.length === 0 ? <p className="empty-list" style={{ margin: 0 }}>기존 대기 항목이 없습니다.</p> : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -5547,9 +6418,16 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   if (!candidates.length) return null
                   return (
                     <section key={run.id} style={{ border: '1px solid var(--border-color, #333)', borderRadius: 12, padding: 14 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
                         <strong>수집 실행 · {run.started_at ? new Date(run.started_at).toLocaleString('ko-KR') : run.id}</strong>
-                        <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>{run.status} · 미검토 {candidates.length}건</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>{run.status} · 미검토 {candidates.length}건</span>
+                          {candidates.some((c) => c.decision !== 'duplicate') && (
+                            <button type="button" className="save-schedule-button" style={{ width: 'auto', padding: '6px 11px', fontSize: 12 }} onClick={() => approveAllRunCandidates(run, candidates)}>
+                              중복 제외 전체 승인
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                         {candidates.map((candidate) => {
@@ -6747,6 +7625,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }}
         >
           <div
+            ref={detailSheetRef}
             className={`bottom-sheet schedule-view-sheet ${selectedSchedule ? 'schedule-detail-sheet' : 'schedule-selection-sheet'}`}
             onClick={(e) =>
               e.stopPropagation()
@@ -6755,13 +7634,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             <div className="sheet-handle" />
 
             <div className="sheet-header">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                }}
-              >
+              <div className="sheet-header-title-wrap">
                 {selectedSchedule && (
                   <button
                     type="button"
@@ -6902,189 +7775,214 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     {selectedSchedule.title}
                   </h3>
 
-                  
-
-                  <div className="detail-row">
-                    <strong>
-                      일시
-                    </strong>
-
-                    <span>
-                      {formatScheduleDateTime(
-                        selectedSchedule
-                      )}
-                    </span>
-                  </div>
-
-                  {selectedSchedule.place && (
-                    <div className="detail-row">
-                      <strong>
-                        장소
-                      </strong>
-
-                      {selectedSchedule.address ? (
-                        <a
-                          className="place-link"
-                          href={getAddressHref(
-                            selectedSchedule.address
-                          )}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {selectedSchedule.place}
-                        </a>
-                      ) : (
-                        <span className="place-text">
-                          {selectedSchedule.place}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {selectedSchedule.details && (
-                    <div className="detail-section">
-                      <strong>
-                        참고 사항
-                      </strong>
-
-                      <p>
-                        {
-                          selectedSchedule.details
-                        }
-                      </p>
-                    </div>
-                  )}
-
-                  {selectedSchedule.related_link && (
-                    <div className="detail-section">
-                      <strong>
-                        참고 링크
-                      </strong>
-
-                      <a
-                        className="reference-link"
-                        href={
-                          selectedSchedule.related_link
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {selectedSchedule.related_link_text ||
-                          '링크 열기'}
-                      </a>
-                    </div>
-                  )}
-
-
-                  <section style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
-                      <strong style={{ fontSize: 15 }}>일정 정보</strong>
-                      <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>확인된 예매·교통·주차·입장 안내</span>
-                    </div>
-                    {eventInfoLoading ? <p style={{ fontSize: 12, color: 'var(--muted-text, #999)' }}>정보를 불러오는 중…</p> : eventInfoItems.length ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {eventInfoItems.map((item) => (
-                          <article key={item.id} style={{ border: '1px solid var(--border-color, #333)', borderRadius: 9, padding: 11 }}>
-                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-                              <span style={{ fontSize: 11, color: 'var(--muted-text, #999)' }}>{item.category}</span>
-                              <strong style={{ fontSize: 13 }}>{item.title}</strong>
-                            </div>
-                            <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{item.content}</p>
-                            {item.source_url && <a href={item.source_url} target="_blank" rel="noreferrer" className="reference-link" style={{ display: 'inline-block', marginTop: 7, fontSize: 12 }}>출처 확인</a>}
-                          </article>
-                        ))}
-                      </div>
-                    ) : <p style={{ margin: 0, fontSize: 12, color: 'var(--muted-text, #999)' }}>아직 등록된 일정 정보가 없습니다.</p>}
-                    {isAdmin && <button type="button" onClick={() => { setPage('event-review'); loadEventReviewQueue() }} style={{ marginTop: 9, border: 0, background: 'transparent', color: 'var(--muted-text, #999)', padding: '4px 0', fontSize: 12, cursor: 'pointer' }}>관리자 정보 검토 열기</button>}
-                  </section>
-
-                  {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
-                    <section className="personal-notes-section" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
-                        <strong style={{ fontSize: 15 }}>내 기록</strong>
-                        <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>참석 여부와 메모는 나만 볼 수 있어요.</span>
-                      </div>
-
-                      {session?.user ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                          <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {['참석', '미정', '불참'].map((status) => (
-                              <button
-                                type="button"
-                                key={status}
-                                className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
-                                onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
-                              >
-                                {getAttendanceIcon(status)} {status}
-                              </button>
-                            ))}
-                            {attendanceStatuses[selectedSchedule.id] && (
-                              <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
-                                선택 해제
-                              </button>
+                  {visibleDetailTabs.length > 1 && (
+                    <div className="detail-tabs" role="tablist" aria-label="일정 상세 정보 탭">
+                      {visibleDetailTabs.map((tab) => {
+                        const isActive = activeDetailTab === tab.key
+                        const count = tab.key === 'basic' ? 0 : (groupedEventInfo[tab.key] || []).length
+                        return (
+                          <button
+                            type="button"
+                            role="tab"
+                            key={tab.key}
+                            aria-selected={isActive}
+                            className={isActive ? 'detail-tab active' : 'detail-tab'}
+                            onClick={() => handleDetailTabChange(tab.key)}
+                          >
+                            <span>{tab.label}</span>
+                            {tab.key !== 'basic' && (
+                              <span className="detail-tab-count">{count}</span>
                             )}
-                          </div>
-
-                          <div className="memo-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
-                            <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--muted-text, #929292)', flexShrink: 0 }}>메모</span>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <textarea
-                                value={memoText[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? ''}
-                                onFocus={(e) => {
-                                  if (editingMemoId !== selectedSchedule.id) {
-                                    setEditingMemoId(selectedSchedule.id)
-                                    setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: prev[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? '' }))
-                                  }
-                                  e.target.style.height = 'auto'
-                                  e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
-                                }}
-                                onChange={(e) => {
-                                  setEditingMemoId(selectedSchedule.id)
-                                  setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: e.target.value }))
-                                  e.target.style.height = 'auto'
-                                  e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
-                                }}
-                                placeholder="간단한 메모를 남겨 보세요"
-                                rows={1}
-                                aria-label="개인 메모"
-                                style={{ display: 'block', width: '100%', boxSizing: 'border-box', resize: 'none', overflow: 'hidden', minHeight: 36, padding: '8px 10px', border: '1px solid var(--border-color, #303030)', borderRadius: 8, outline: 'none', background: 'var(--input-bg, #111111)', color: 'inherit', fontSize: 12, lineHeight: 1.45, fontFamily: 'inherit' }}
-                              />
-                              {(editingMemoId === selectedSchedule.id || !memos[selectedSchedule.id]) && (
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7, marginTop: 4 }}>
-                                  {memos[selectedSchedule.id] && (
-                                    <button type="button" onClick={() => handleDeleteMemo(selectedSchedule.id)} style={{ border: 0, background: 'transparent', color: 'var(--muted-text, #929292)', fontSize: 11, padding: '3px 5px', cursor: 'pointer' }}>삭제</button>
-                                  )}
-                                  <button type="button" className="memo-save-button" onClick={() => handleSaveMemo(selectedSchedule.id)} disabled={memoSaving === selectedSchedule.id || !(memoText[selectedSchedule.id] || '').trim()} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                    {memoSaving === selectedSchedule.id ? '저장 중…' : '저장'}
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <button className="login-required-button" onClick={openAuthPrompt}>로그인하면 참석 여부와 개인 메모를 기록할 수 있어요</button>
-                      )}
-                    </section>
+                          </button>
+                        )
+                      })}
+                    </div>
                   )}
 
+                  {activeDetailTab === 'basic' ? (
+                    <div className="detail-tab-panel detail-tab-panel-basic" role="tabpanel">
+                      <div className="detail-row">
+                        <strong>
+                          일시
+                        </strong>
 
-                  {isAdmin && (
-                    <div className="admin-actions">
-                      {selectedSchedule.isRecurringVirtual || selectedSchedule.isRecurringInstance ? (
-                        <button onClick={() => openEditForm(selectedSchedule)}>
-                          수정
-                        </button>
-                      ) : (
-                        <>
-                          <button onClick={() => openEditForm(selectedSchedule)}>
-                            수정
-                          </button>
-                          <button className="delete-button" onClick={() => handleDeleteSchedule(selectedSchedule)}>
-                            삭제
-                          </button>
-                        </>
+                        <span>
+                          {formatScheduleDateTime(
+                            selectedSchedule
+                          )}
+                        </span>
+                      </div>
+
+                      {selectedSchedule.place && (
+                        <div className="detail-row">
+                          <strong>
+                            장소
+                          </strong>
+
+                          {selectedSchedule.address ? (
+                            <a
+                              className="place-link"
+                              href={getAddressHref(
+                                selectedSchedule.address
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {selectedSchedule.place}
+                            </a>
+                          ) : (
+                            <span className="place-text">
+                              {selectedSchedule.place}
+                            </span>
+                          )}
+                        </div>
                       )}
+
+                      {selectedSchedule.details && (
+                        <div className="detail-section">
+                          <strong>
+                            참고 사항
+                          </strong>
+
+                          <p>
+                            {
+                              selectedSchedule.details
+                            }
+                          </p>
+                        </div>
+                      )}
+
+                      {selectedSchedule.related_link && (
+                        <div className="detail-section">
+                          <strong>
+                            참고 링크
+                          </strong>
+
+                          <a
+                            className="reference-link"
+                            href={
+                              selectedSchedule.related_link
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {selectedSchedule.related_link_text ||
+                              '링크 열기'}
+                          </a>
+                        </div>
+                      )}
+
+                      {eventInfoLoading ? (
+                        <p className="event-info-loading">안내 정보를 불러오는 중…</p>
+                      ) : (
+                        renderEventInfoPanel(groupedEventInfo.basic, DETAIL_TAB_CONFIG[0], {
+                          headingTitle: '예매 안내',
+                        })
+                      )}
+
+                      {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
+                        <section className="personal-notes-section" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
+                          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+                            <strong style={{ fontSize: 15 }}>내 기록</strong>
+                            <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>참석 여부와 메모는 나만 볼 수 있어요.</span>
+                          </div>
+
+                          {session?.user ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                              <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                {['참석', '미정', '불참'].map((status) => (
+                                  <button
+                                    type="button"
+                                    key={status}
+                                    className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
+                                    onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
+                                  >
+                                    {getAttendanceIcon(status)} {status}
+                                  </button>
+                                ))}
+                                {attendanceStatuses[selectedSchedule.id] && (
+                                  <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
+                                    선택 해제
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="memo-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
+                                <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--muted-text, #929292)', flexShrink: 0 }}>메모</span>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <textarea
+                                    value={memoText[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? ''}
+                                    onFocus={(e) => {
+                                      if (editingMemoId !== selectedSchedule.id) {
+                                        setEditingMemoId(selectedSchedule.id)
+                                        setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: prev[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? '' }))
+                                      }
+                                      e.target.style.height = 'auto'
+                                      e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
+                                    }}
+                                    onChange={(e) => {
+                                      setEditingMemoId(selectedSchedule.id)
+                                      setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: e.target.value }))
+                                      e.target.style.height = 'auto'
+                                      e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
+                                    }}
+                                    placeholder="간단한 메모를 남겨 보세요"
+                                    rows={1}
+                                    aria-label="개인 메모"
+                                    style={{ display: 'block', width: '100%', boxSizing: 'border-box', resize: 'none', overflow: 'hidden', minHeight: 36, padding: '8px 10px', border: '1px solid var(--border-color, #303030)', borderRadius: 8, outline: 'none', background: 'var(--input-bg, #111111)', color: 'inherit', fontSize: 12, lineHeight: 1.45, fontFamily: 'inherit' }}
+                                  />
+                                  {(editingMemoId === selectedSchedule.id || !memos[selectedSchedule.id]) && (
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7, marginTop: 4 }}>
+                                      {memos[selectedSchedule.id] && (
+                                        <button type="button" onClick={() => handleDeleteMemo(selectedSchedule.id)} style={{ border: 0, background: 'transparent', color: 'var(--muted-text, #929292)', fontSize: 11, padding: '3px 5px', cursor: 'pointer' }}>삭제</button>
+                                      )}
+                                      <button type="button" className="memo-save-button" onClick={() => handleSaveMemo(selectedSchedule.id)} disabled={memoSaving === selectedSchedule.id || !(memoText[selectedSchedule.id] || '').trim()} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                        {memoSaving === selectedSchedule.id ? '저장 중…' : '저장'}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <button className="login-required-button" onClick={openAuthPrompt}>로그인하면 참석 여부와 개인 메모를 기록할 수 있어요</button>
+                          )}
+                        </section>
+                      )}
+
+                      {isAdmin && (
+                        <div className="admin-actions detail-admin-actions">
+                          {selectedSchedule.isRecurringVirtual || selectedSchedule.isRecurringInstance ? (
+                            <button type="button" onClick={() => openEditForm(selectedSchedule)}>
+                              수정
+                            </button>
+                          ) : (
+                            <>
+                              <button type="button" onClick={() => openEditForm(selectedSchedule)}>
+                                수정
+                              </button>
+                              <button type="button" className="delete-button" onClick={() => handleDeleteSchedule(selectedSchedule)}>
+                                삭제
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="review-open-button"
+                            onClick={() => {
+                              closeScheduleOverlay()
+                              setPage('event-review')
+                              loadEventReviewQueue()
+                            }}
+                          >
+                            관리자 정보 검토 열기
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="detail-tab-panel" role="tabpanel">
+                      {renderEventInfoPanel(groupedEventInfo[activeDetailTab] || [], activeTabConfig)}
                     </div>
                   )}
                 </div>
