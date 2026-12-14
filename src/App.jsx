@@ -19,6 +19,8 @@ const TYPE_OPTIONS = [
   '콘서트/팬미팅',
 ]
 
+const YB_MEMBERS = ['윤도현', '박태희', '김진원', '허준']
+
 const EMPTY_FORM = {
   title: '',
   calendar_title: '',
@@ -27,6 +29,10 @@ const EMPTY_FORM = {
   event_time: '',
   end_date: '',
   end_time: '',
+  stage_time: '',
+  rehearsal_time: '',
+  members: [],
+  setlist: '',
   place: '',
   address: '',
   details: '',
@@ -36,6 +42,22 @@ const EMPTY_FORM = {
   recurrence_calendar: 'solar',
   recurrence_month: '',
   recurrence_day: '',
+}
+
+function getLocalTodayIso() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseSetlistLines(setlistText) {
+  return String(setlistText || '')
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim() || line)
 }
 
 const DETAIL_TAB_CONFIG = [
@@ -476,6 +498,11 @@ function App() {
 
   const [page, setPage] = useState('calendar')
   const [infoSection, setInfoSection] = useState('home')
+  const [archiveTab, setArchiveTab] = useState('recap')
+  const [archiveYear, setArchiveYear] = useState('all')
+  const [archiveSearch, setArchiveSearch] = useState('')
+  const [focusedArchiveScheduleId, setFocusedArchiveScheduleId] = useState(null)
+  const [archiveAddScheduleId, setArchiveAddScheduleId] = useState('')
   const [guideImages, setGuideImages] = useState([])
   const [guideLoading, setGuideLoading] = useState(false)
   const [guideMessage, setGuideMessage] = useState('')
@@ -2130,6 +2157,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       end_time: schedule.end_time
         ? schedule.end_time.slice(0, 5)
         : '',
+      stage_time: schedule.stage_time || '',
+      rehearsal_time: schedule.rehearsal_time || '',
+      members: Array.isArray(schedule.members) ? schedule.members : [],
+      setlist: schedule.setlist || '',
       place: schedule.place || '',
       address: schedule.address || '',
       details: schedule.details || '',
@@ -2262,7 +2293,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSaving(true)
     setFormError('')
 
-    const payload = {
+    const corePayload = {
       title: form.title.trim(),
       calendar_title: form.calendar_title.trim() || null,
       schedule_type: form.schedule_type,
@@ -2284,21 +2315,43 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       updated_at: new Date().toISOString(),
     }
 
-    let error
+    const extendedPayload = {
+      ...corePayload,
+      stage_time: form.schedule_type === '기념일' ? null : (form.stage_time.trim() || null),
+      rehearsal_time: form.schedule_type === '기념일' ? null : (form.rehearsal_time.trim() || null),
+      members: form.schedule_type === '기념일'
+        ? null
+        : (Array.isArray(form.members) && form.members.length ? form.members : null),
+      setlist: form.schedule_type === '기념일' ? null : (form.setlist.trim() || null),
+    }
 
-    if (editingSchedule) {
-      const result = await supabase
+    const savePayload = async (dataToSave) => {
+      if (editingSchedule) {
+        return supabase
+          .from('schedules')
+          .update(dataToSave)
+          .eq('id', editingSchedule.id)
+      }
+      return supabase
         .from('schedules')
-        .update(payload)
-        .eq('id', editingSchedule.id)
+        .insert(dataToSave)
+    }
 
-      error = result.error
-    } else {
-      const result = await supabase
-        .from('schedules')
-        .insert(payload)
+    let { error } = await savePayload(extendedPayload)
+    let schemaMissingNotice = false
 
-      error = result.error
+    if (error && /(?:column|schema cache)/i.test(error.message || '')) {
+      const hasExtendedData = Boolean(
+        extendedPayload.stage_time ||
+        extendedPayload.rehearsal_time ||
+        (extendedPayload.members && extendedPayload.members.length) ||
+        extendedPayload.setlist
+      )
+      const fallbackResult = await savePayload(corePayload)
+      error = fallbackResult.error
+      if (!error && hasExtendedData) {
+        schemaMissingNotice = true
+      }
     }
 
     if (error) {
@@ -2319,6 +2372,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(null)
     setSelectedSchedules([])
     setSelectedSchedule(null)
+
+    if (schemaMissingNotice) {
+      alert('기본 일정은 저장되었습니다.\n무대 시간·참가 멤버·셋리스트를 저장하려면 테스트 Supabase에 컬럼 추가 SQL을 1회 실행해 주세요.')
+    }
   }
 
   async function handleDeleteSchedule(
@@ -6353,6 +6410,517 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         .important-notice-modal > button:hover {
           background: #444;
         }
+
+        /* =========================================================
+           YB 무대·멤버 / 셋리스트 링크 / 아카이브·리캡
+           ========================================================= */
+        .yb-stage-card {
+          margin-top: 14px;
+          padding: 12px 13px;
+          border: 1px solid #4a2027;
+          border-radius: 11px;
+          background: linear-gradient(180deg, rgba(123, 32, 45, 0.16) 0%, rgba(16, 16, 16, 0.96) 100%);
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .yb-stage-card-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .yb-stage-card-head strong {
+          font-size: 12px;
+          color: #f3bcc4;
+          letter-spacing: -0.2px;
+        }
+
+        .yb-stage-row {
+          display: flex;
+          align-items: baseline;
+          gap: 12px;
+          font-size: 13px;
+          line-height: 1.45;
+        }
+
+        .yb-stage-row strong {
+          flex: 0 0 74px;
+          color: #a8999c;
+          font-size: 12px;
+        }
+
+        .yb-stage-row span {
+          color: #fff;
+          font-weight: 700;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .yb-member-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+
+        .yb-member-pill {
+          display: inline-flex;
+          align-items: center;
+          padding: 3px 9px;
+          border: 1px solid #493236;
+          border-radius: 999px;
+          background: #1b1214;
+          color: #f5d8dc;
+          font-size: 11px;
+          font-weight: 700;
+        }
+
+        .setlist-jump-card {
+          margin-top: 14px;
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 13px;
+          border: 1px solid #303030;
+          border-radius: 10px;
+          background: #121212;
+          color: #eee;
+          font-family: inherit;
+          text-align: left;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease;
+        }
+
+        .setlist-jump-card:hover {
+          border-color: #7b202d;
+          background: #1d1416;
+        }
+
+        .setlist-jump-card strong {
+          display: block;
+          font-size: 13px;
+          color: #fff;
+          margin-bottom: 2px;
+        }
+
+        .setlist-jump-card span {
+          font-size: 11px;
+          color: #9e9e9e;
+        }
+
+        .setlist-jump-arrow {
+          color: #e6a8b2 !important;
+          font-size: 12px !important;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+
+        .form-member-field {
+          grid-column: 1 / -1;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .form-member-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .form-member-head span {
+          color: #777;
+          font-size: 11px;
+          font-weight: 650;
+        }
+
+        .form-member-all-btn {
+          border: 1px solid #3a3a3a;
+          border-radius: 7px;
+          background: #1b1b1b;
+          color: #ddd;
+          padding: 4px 9px;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .form-member-all-btn:hover {
+          border-color: #7b202d;
+          color: #fff;
+        }
+
+        .form-member-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 7px;
+        }
+
+        .form-member-chip {
+          padding: 7px 12px;
+          border: 1px solid #353535;
+          border-radius: 999px;
+          background: #161616;
+          color: #bbb;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+
+        .form-member-chip.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .form-setlist-label,
+        .schedule-form-sheet .schedule-form .form-full-row {
+          grid-column: 1 / -1 !important;
+        }
+
+        .schedule-form-sheet .schedule-form label:nth-child(5),
+        .schedule-form-sheet .schedule-form label:nth-child(6),
+        .schedule-form-sheet .schedule-form label:nth-child(7),
+        .schedule-form-sheet .schedule-form label:nth-child(8) {
+          grid-column: auto;
+        }
+
+        .archive-page {
+          display: flex;
+          flex-direction: column;
+          gap: 18px;
+        }
+
+        .archive-tabs {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .archive-tab {
+          padding: 9px 15px;
+          border: 1px solid #2e2e2e;
+          border-radius: 999px;
+          background: #141414;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 13px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+
+        .archive-tab.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .archive-filter-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .archive-year-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .archive-year-chip {
+          padding: 5px 11px;
+          border: 1px solid #2f2f2f;
+          border-radius: 999px;
+          background: #111;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .archive-year-chip.active {
+          border-color: #7b202d;
+          background: #2a1b20;
+          color: #fff;
+        }
+
+        .recap-stats-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+        }
+
+        .recap-stat-card {
+          padding: 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 14px;
+          background: #121212;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .recap-stat-label {
+          font-size: 12px;
+          color: #969696;
+          font-weight: 600;
+        }
+
+        .recap-stat-value {
+          font-size: 24px;
+          font-weight: 800;
+          color: #fff;
+          letter-spacing: -0.5px;
+        }
+
+        .recap-stat-sub {
+          font-size: 11.5px;
+          color: #888;
+        }
+
+        .recap-members-card {
+          padding: 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 14px;
+          background: #121212;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .recap-members-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .recap-members-head strong {
+          font-size: 15px;
+          color: #fff;
+        }
+
+        .recap-members-head span {
+          font-size: 11.5px;
+          color: #888;
+        }
+
+        .recap-member-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 10px;
+        }
+
+        .recap-member-item {
+          padding: 12px;
+          border: 1px solid #272727;
+          border-radius: 11px;
+          background: #0d0d0d;
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+
+        .recap-member-top {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 6px;
+        }
+
+        .recap-member-top strong {
+          font-size: 13px;
+          color: #eee;
+        }
+
+        .recap-member-top span {
+          font-size: 14px;
+          font-weight: 800;
+          color: #f0b5be;
+        }
+
+        .recap-member-bar {
+          height: 5px;
+          border-radius: 999px;
+          background: #222;
+          overflow: hidden;
+        }
+
+        .recap-member-bar > i {
+          display: block;
+          height: 100%;
+          border-radius: 999px;
+          background: #7b202d;
+        }
+
+        .archive-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .archive-card {
+          padding: 15px 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 13px;
+          background: #131313;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .archive-card.is-focused {
+          border-color: #7b202d;
+          box-shadow: 0 0 0 1px rgba(123, 32, 45, 0.35);
+        }
+
+        .archive-card-top {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .archive-card-meta {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          flex-wrap: wrap;
+          font-size: 12px;
+          color: #999;
+        }
+
+        .archive-type-tag {
+          padding: 2px 7px;
+          border-radius: 5px;
+          color: #fff;
+          font-size: 10px;
+          font-weight: 700;
+        }
+
+        .archive-attended-badge {
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #173023;
+          border: 1px solid #276447;
+          color: #8ee0b4;
+          font-size: 10.5px;
+          font-weight: 700;
+        }
+
+        .archive-card-title {
+          margin: 0;
+          font-size: 16px;
+          font-weight: 750;
+          color: #fff;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+        }
+
+        .archive-setlist-ol {
+          margin: 0;
+          padding: 10px 12px;
+          list-style: none;
+          border-radius: 9px;
+          background: #0c0c0c;
+          border: 1px solid #232323;
+          display: grid;
+          gap: 6px;
+        }
+
+        .archive-setlist-ol li {
+          display: flex;
+          align-items: baseline;
+          gap: 10px;
+          font-size: 13px;
+          line-height: 1.45;
+          color: #e4e4e4;
+        }
+
+        .archive-setlist-num {
+          flex: 0 0 22px;
+          font-size: 11px;
+          font-weight: 700;
+          color: #b46d77;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .archive-card-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .archive-card-btn {
+          padding: 6px 11px;
+          border: 1px solid #343434;
+          border-radius: 8px;
+          background: #1b1b1b;
+          color: #ddd;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .archive-card-btn:hover {
+          border-color: #7b202d;
+          color: #fff;
+        }
+
+        .archive-admin-add-box {
+          padding: 14px;
+          border: 1px dashed #343434;
+          border-radius: 12px;
+          background: #101010;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        @media (max-width: 700px) {
+          .recap-stats-grid {
+            grid-template-columns: 1fr;
+          }
+
+          .recap-member-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+
+        @media (max-width: 430px) {
+          .header .logo {
+            min-width: 0;
+            flex: 0 1 auto;
+          }
+
+          .header .logo-title {
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+
+          .header .nav-button,
+          .header .header-button {
+            padding: 5px 6px;
+            font-size: 11px;
+            white-space: nowrap;
+          }
+        }
       `}</style>
       <header className="header">
         <div
@@ -6387,45 +6955,43 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         </div>
 
         <div className="header-right">
-          {session && (
-            <nav className="admin-nav">
-              <button
-                className={
-                  page === 'calendar'
-                    ? 'nav-button active'
-                    : 'nav-button'
-                }
-                onClick={() =>
-                  setPage('calendar')
-                }
-              >
-                달력
-              </button>
-
-              <button
-                className={
-                  page === 'info' || page === 'updates' || page === 'requests' || page === 'event-review'
-                    ? 'nav-button active'
-                    : 'nav-button'
-                }
-                onClick={() => {
-                  setPage('info')
-                  setInfoSection('home')
-                }}
-              >
-                안내·요청{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" style={{ marginLeft: 6 }} />}
-              </button>
-            </nav>
-          )}
-
-          {!session && (
+          <nav className="admin-nav">
             <button
+              type="button"
               className={
-                page === 'info' || page === 'updates' || page === 'event-review'
+                page === 'calendar'
                   ? 'nav-button active'
                   : 'nav-button'
               }
+              onClick={() =>
+                setPage('calendar')
+              }
+            >
+              달력
+            </button>
+
+            <button
               type="button"
+              className={
+                page === 'archive'
+                  ? 'nav-button active'
+                  : 'nav-button'
+              }
+              onClick={() => {
+                setFocusedArchiveScheduleId(null)
+                setPage('archive')
+              }}
+            >
+              아카이브
+            </button>
+
+            <button
+              type="button"
+              className={
+                page === 'info' || page === 'updates' || page === 'requests' || page === 'event-review'
+                  ? 'nav-button active'
+                  : 'nav-button'
+              }
               onClick={() => {
                 setPage('info')
                 setInfoSection('home')
@@ -6433,7 +6999,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             >
               안내·요청{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" style={{ marginLeft: 6 }} />}
             </button>
-          )}
+          </nav>
 
           {isAdmin && (
             <span className="admin-badge">
@@ -6494,6 +7060,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 }}>
                   <strong>요청사항</strong>
                   <span>{session ? '일정 추가·수정 등의 요청을 남깁니다.' : '로그인 후 요청사항을 남길 수 있습니다.'}</span>
+                </button>
+
+                <button type="button" className="info-menu-card" onClick={() => { setFocusedArchiveScheduleId(null); setPage('archive') }}>
+                  <strong>내 리캡 · 셋리스트 아카이브</strong>
+                  <span>내가 다녀온 공연 횟수, 멤버별 만남 기록, 공연 셋리스트를 모아봅니다.</span>
                 </button>
 
                 <button type="button" className="info-menu-card" onClick={() => setInfoSection('guide')}>
@@ -7203,7 +7774,367 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               </div>
             )}
           </section>
-        ) : (
+        ) : page === 'archive' ? (() => {
+          const todayIso = getLocalTodayIso()
+          const nonRecurring = schedules.filter((s) => s.recurrence_type !== 'yearly' && s.schedule_type !== '기념일')
+          const yearSet = new Set([String(new Date().getFullYear())])
+          nonRecurring.forEach((s) => {
+            if (s.event_date) yearSet.add(s.event_date.slice(0, 4))
+          })
+          const availableYears = [...yearSet].sort((a, b) => b.localeCompare(a))
+
+          const matchYear = (s) => archiveYear === 'all' || (s.event_date || '').startsWith(archiveYear)
+
+          const attendedAll = nonRecurring
+            .filter((s) => attendanceStatuses[s.id] === '참석' && matchYear(s))
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+          const attendedPast = attendedAll.filter((s) => (s.end_date || s.event_date || '') <= todayIso)
+          const attendedUpcoming = attendedAll.filter((s) => (s.end_date || s.event_date || '') > todayIso)
+
+          const typeCounts = {}
+          attendedPast.forEach((s) => {
+            const t = s.schedule_type || '기타'
+            typeCounts[t] = (typeCounts[t] || 0) + 1
+          })
+          const topTypeEntry = Object.entries(typeCounts).sort((a, b) => b[1] - a[1])[0]
+
+          const memberCounts = YB_MEMBERS.map((member) => ({
+            name: member,
+            count: attendedPast.filter((s) => Array.isArray(s.members) && s.members.includes(member)).length,
+          }))
+          const maxMemberCount = Math.max(1, ...memberCounts.map((m) => m.count))
+          const hasUnlabeledMembers = attendedPast.some((s) => !Array.isArray(s.members) || s.members.length === 0)
+
+          const setlistQuery = archiveSearch.trim().toLowerCase()
+          const setlistSchedules = nonRecurring
+            .filter((s) => String(s.setlist || '').trim().length > 0 && matchYear(s))
+            .filter((s) => {
+              if (!setlistQuery) return true
+              return (
+                String(s.title || '').toLowerCase().includes(setlistQuery) ||
+                String(s.place || '').toLowerCase().includes(setlistQuery) ||
+                String(s.setlist || '').toLowerCase().includes(setlistQuery)
+              )
+            })
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+
+          const schedulesWithoutSetlist = nonRecurring
+            .filter((s) => !String(s.setlist || '').trim())
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+
+          return (
+            <section className="schedule-list-page archive-page">
+              <div className="list-page-header">
+                <div>
+                  <p className="page-eyebrow">ARCHIVE &amp; RECAP</p>
+                  <h1>아카이브 · 내 리캡</h1>
+                  <p className="page-description">
+                    내가 다녀온 YB 무대 기록과 멤버별 만남, 공연 셋리스트를 한곳에 모아봅니다.
+                  </p>
+                </div>
+              </div>
+
+              <div className="archive-tabs" role="tablist" aria-label="아카이브 메뉴">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={archiveTab === 'recap'}
+                  className={archiveTab === 'recap' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => setArchiveTab('recap')}
+                >
+                  내 참석 리캡
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={archiveTab === 'setlist'}
+                  className={archiveTab === 'setlist' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => setArchiveTab('setlist')}
+                >
+                  셋리스트 아카이브 ({nonRecurring.filter((s) => String(s.setlist || '').trim()).length})
+                </button>
+              </div>
+
+              <div className="archive-filter-row">
+                <div className="archive-year-chips" role="group" aria-label="연도 선택">
+                  <button
+                    type="button"
+                    className={archiveYear === 'all' ? 'archive-year-chip active' : 'archive-year-chip'}
+                    onClick={() => setArchiveYear('all')}
+                  >
+                    전체 기간
+                  </button>
+                  {availableYears.map((y) => (
+                    <button
+                      type="button"
+                      key={y}
+                      className={archiveYear === y ? 'archive-year-chip active' : 'archive-year-chip'}
+                      onClick={() => setArchiveYear(y)}
+                    >
+                      {y}년
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {archiveTab === 'recap' ? (
+                !session?.user ? (
+                  <div className="archive-card" style={{ textAlign: 'center', padding: '28px 18px' }}>
+                    <p style={{ margin: '0 0 12px', color: '#bbb', fontSize: 13 }}>
+                      로그인 후 일정에서 <strong>참석</strong>을 체크하면 다녀온 공연 횟수와 멤버별 만남 기록이 자동으로 쌓입니다.
+                    </p>
+                    <div>
+                      <button type="button" className="login-required-button" style={{ width: 'auto', padding: '10px 18px' }} onClick={openAuthPrompt}>
+                        로그인하고 내 리캡 보기
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="recap-stats-grid">
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">다녀온 YB 무대</span>
+                        <strong className="recap-stat-value">{attendedPast.length}회</strong>
+                        <span className="recap-stat-sub">앞으로 갈 예정 {attendedUpcoming.length}건</span>
+                      </div>
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">가장 많이 본 유형</span>
+                        <strong className="recap-stat-value" style={{ fontSize: 20 }}>
+                          {topTypeEntry ? topTypeEntry[0] : '-'}
+                        </strong>
+                        <span className="recap-stat-sub">
+                          {topTypeEntry ? `${topTypeEntry[1]}회 참석` : '다녀온 일정이 쌓이면 표시돼요'}
+                        </span>
+                      </div>
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">함께 기록된 셋리스트</span>
+                        <strong className="recap-stat-value">
+                          {attendedPast.filter((s) => String(s.setlist || '').trim()).length}개
+                        </strong>
+                        <span className="recap-stat-sub">내가 본 무대 중 아카이빙된 공연</span>
+                      </div>
+                    </div>
+
+                    <div className="recap-members-card">
+                      <div className="recap-members-head">
+                        <strong>멤버별 만난 횟수</strong>
+                        <span>{hasUnlabeledMembers ? '참가 멤버가 표시된 일정 기준' : '다녀온 공연 기준'}</span>
+                      </div>
+                      <div className="recap-member-grid">
+                        {memberCounts.map((member) => (
+                          <div className="recap-member-item" key={member.name}>
+                            <div className="recap-member-top">
+                              <strong>{member.name}</strong>
+                              <span>{member.count}회</span>
+                            </div>
+                            <div className="recap-member-bar">
+                              <i style={{ width: `${member.count ? Math.max(12, Math.round((member.count / maxMemberCount) * 100)) : 0}%` }} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {attendedUpcoming.length > 0 && (
+                      <div className="archive-list">
+                        <strong style={{ fontSize: 14, color: '#ddd' }}>앞으로 갈 예정 ({attendedUpcoming.length})</strong>
+                        {attendedUpcoming.map((schedule) => (
+                          <article className="archive-card" key={schedule.id}>
+                            <div className="archive-card-top">
+                              <div className="archive-card-meta">
+                                <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                  {schedule.schedule_type}
+                                </span>
+                                <span>{formatDateText(schedule.event_date)}</span>
+                                {schedule.stage_time && <span>· YB 무대 {schedule.stage_time}</span>}
+                                {schedule.place && <span>· {schedule.place}</span>}
+                              </div>
+                              <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                일정 보기
+                              </button>
+                            </div>
+                            <h3 className="archive-card-title">{schedule.title}</h3>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="archive-list">
+                      <strong style={{ fontSize: 14, color: '#ddd' }}>다녀온 공연 기록 ({attendedPast.length})</strong>
+                      {attendedPast.length === 0 ? (
+                        <div className="empty-list" style={{ padding: '32px 16px' }}>
+                          아직 참석 완료로 기록된 지난 일정이 없습니다. 일정 상세 화면에서 <strong>참석</strong>을 눌러 기록해 보세요!
+                        </div>
+                      ) : (
+                        attendedPast.map((schedule) => {
+                          const songs = parseSetlistLines(schedule.setlist)
+                          return (
+                            <article className="archive-card" key={schedule.id}>
+                              <div className="archive-card-top">
+                                <div className="archive-card-meta">
+                                  <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                    {schedule.schedule_type}
+                                  </span>
+                                  <span>{formatDateText(schedule.event_date)}</span>
+                                  {schedule.place && <span>· {schedule.place}</span>}
+                                </div>
+                                <span className="archive-attended-badge">✓ 참석</span>
+                              </div>
+                              <h3 className="archive-card-title">{schedule.title}</h3>
+                              {Array.isArray(schedule.members) && schedule.members.length > 0 && (
+                                <div className="yb-member-pills">
+                                  {schedule.members.map((m) => (
+                                    <span className="yb-member-pill" key={m}>{m}</span>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="archive-card-actions">
+                                <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                  일정 상세
+                                </button>
+                                {songs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="archive-card-btn"
+                                    onClick={() => {
+                                      setFocusedArchiveScheduleId(schedule.id)
+                                      setArchiveTab('setlist')
+                                    }}
+                                  >
+                                    셋리스트 보기 ({songs.length}곡) →
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          )
+                        })
+                      )}
+                    </div>
+                  </>
+                )
+              ) : (
+                <>
+                  <div className="event-info-search-wrap">
+                    <input
+                      type="text"
+                      className="event-info-search-input"
+                      value={archiveSearch}
+                      onChange={(e) => setArchiveSearch(e.target.value)}
+                      placeholder="공연명·장소·곡명으로 셋리스트 검색"
+                      aria-label="셋리스트 검색"
+                    />
+                    {archiveSearch && (
+                      <button
+                        type="button"
+                        className="event-info-search-clear"
+                        onClick={() => setArchiveSearch('')}
+                        aria-label="검색어 지우기"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {setlistSchedules.length === 0 ? (
+                    <div className="empty-list" style={{ padding: '40px 16px' }}>
+                      {archiveSearch
+                        ? '검색어와 일치하는 셋리스트가 없습니다.'
+                        : '아직 아카이빙된 셋리스트가 없습니다.'}
+                    </div>
+                  ) : (
+                    <div className="archive-list">
+                      {setlistSchedules.map((schedule) => {
+                        const songs = parseSetlistLines(schedule.setlist)
+                        const isFocused = focusedArchiveScheduleId === schedule.id
+                        return (
+                          <article
+                            key={schedule.id}
+                            className={isFocused ? 'archive-card is-focused' : 'archive-card'}
+                          >
+                            <div className="archive-card-top">
+                              <div className="archive-card-meta">
+                                <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                  {schedule.schedule_type}
+                                </span>
+                                <span>{formatDateText(schedule.event_date)}</span>
+                                {schedule.place && <span>· {schedule.place}</span>}
+                                <span>· {songs.length}곡</span>
+                              </div>
+                              {attendanceStatuses[schedule.id] === '참석' && (
+                                <span className="archive-attended-badge">✓ 내가 본 공연</span>
+                              )}
+                            </div>
+
+                            <h3 className="archive-card-title">{schedule.title}</h3>
+
+                            {Array.isArray(schedule.members) && schedule.members.length > 0 && (
+                              <div className="yb-member-pills">
+                                {schedule.members.map((m) => (
+                                  <span className="yb-member-pill" key={m}>{m}</span>
+                                ))}
+                              </div>
+                            )}
+
+                            <ol className="archive-setlist-ol">
+                              {songs.map((song, idx) => (
+                                <li key={`${schedule.id}-${idx}`}>
+                                  <span className="archive-setlist-num">{String(idx + 1).padStart(2, '0')}</span>
+                                  <span>{song}</span>
+                                </li>
+                              ))}
+                            </ol>
+
+                            <div className="archive-card-actions">
+                              <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                일정 상세 보기
+                              </button>
+                              {isAdmin && (
+                                <button type="button" className="archive-card-btn" onClick={() => openEditForm(schedule)}>
+                                  셋리스트 수정
+                                </button>
+                              )}
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {isAdmin && schedulesWithoutSetlist.length > 0 && (
+                    <div className="archive-admin-add-box">
+                      <span style={{ fontSize: 12, color: '#aaa' }}>등록된 일정에 셋리스트·참가 멤버 바로 추가하기</span>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', justifyContent: 'flex-end' }}>
+                        <select
+                          value={archiveAddScheduleId}
+                          onChange={(e) => setArchiveAddScheduleId(e.target.value)}
+                          style={{ minWidth: 180, flex: '1 1 180px', maxWidth: 320, padding: '7px 10px', borderRadius: 8, border: '1px solid #353535', background: '#161616', color: '#fff', fontSize: 12 }}
+                        >
+                          <option value="">일정 선택…</option>
+                          {schedulesWithoutSetlist.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.event_date} · {s.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="archive-card-btn"
+                          disabled={!archiveAddScheduleId}
+                          onClick={() => {
+                            const target = schedulesWithoutSetlist.find((s) => String(s.id) === String(archiveAddScheduleId))
+                            if (target) openEditForm(target)
+                          }}
+                        >
+                          선택 일정 편집
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )
+        })() : (
           <section className="calendar-section">
             <div className="calendar-header">
               <div className="calendar-title-row" style={{ position: 'relative' }}>
@@ -8209,6 +9140,60 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                             </span>
                           )}
                         </div>
+                      )}
+
+                      {(selectedSchedule.stage_time ||
+                        selectedSchedule.rehearsal_time ||
+                        (Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0)) && (
+                        <div className="yb-stage-card">
+                          <div className="yb-stage-card-head">
+                            <strong>YB 무대 · 참가 멤버</strong>
+                          </div>
+                          {selectedSchedule.stage_time && (
+                            <div className="yb-stage-row">
+                              <strong>YB 무대 시간</strong>
+                              <span>{selectedSchedule.stage_time}</span>
+                            </div>
+                          )}
+                          {selectedSchedule.rehearsal_time && (
+                            <div className="yb-stage-row">
+                              <strong>리허설 시간</strong>
+                              <span>{selectedSchedule.rehearsal_time}</span>
+                            </div>
+                          )}
+                          {Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0 && (
+                            <div className="yb-stage-row">
+                              <strong>참가 멤버</strong>
+                              <div className="yb-member-pills">
+                                {selectedSchedule.members.map((member) => (
+                                  <span className="yb-member-pill" key={member}>{member}</span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {String(selectedSchedule.setlist || '').trim() && (
+                        <button
+                          type="button"
+                          className="setlist-jump-card"
+                          onClick={() => {
+                            const targetId = selectedSchedule.id
+                            closeScheduleOverlay()
+                            setFocusedArchiveScheduleId(targetId)
+                            setArchiveTab('setlist')
+                            setArchiveYear('all')
+                            setArchiveSearch('')
+                            setPage('archive')
+                          }}
+                        >
+                          <div>
+                            <strong>셋리스트 아카이브</strong>
+                            <span>총 {parseSetlistLines(selectedSchedule.setlist).length}곡이 기록되어 있어요</span>
+                          </div>
+                          <span className="setlist-jump-arrow">아카이브에서 보기 →</span>
+                        </button>
                       )}
 
                       {selectedSchedule.details && (
@@ -9273,7 +10258,88 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                {form.schedule_type !== '기념일' && (
+                  <>
+                    <label>
+                      YB 무대 시간
+                      <input
+                        name="stage_time"
+                        value={form.stage_time}
+                        onChange={handleFormChange}
+                        placeholder="예: 20:30 또는 20:30~21:20"
+                      />
+                    </label>
+
+                    <label>
+                      리허설 시간
+                      <input
+                        name="rehearsal_time"
+                        value={form.rehearsal_time}
+                        onChange={handleFormChange}
+                        placeholder="예: 15:00"
+                      />
+                    </label>
+
+                    <div className="form-member-field">
+                      <div className="form-member-head">
+                        <span>참가 멤버 (리캡 집계용)</span>
+                        <button
+                          type="button"
+                          className="form-member-all-btn"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              members:
+                                Array.isArray(prev.members) && prev.members.length === YB_MEMBERS.length
+                                  ? []
+                                  : [...YB_MEMBERS],
+                            }))
+                          }
+                        >
+                          {Array.isArray(form.members) && form.members.length === YB_MEMBERS.length
+                            ? '전체 해제'
+                            : '완전체 선택'}
+                        </button>
+                      </div>
+                      <div className="form-member-chips">
+                        {YB_MEMBERS.map((member) => {
+                          const selected = Array.isArray(form.members) && form.members.includes(member)
+                          return (
+                            <button
+                              type="button"
+                              key={member}
+                              className={selected ? 'form-member-chip active' : 'form-member-chip'}
+                              onClick={() =>
+                                setForm((prev) => {
+                                  const current = Array.isArray(prev.members) ? prev.members : []
+                                  const next = current.includes(member)
+                                    ? current.filter((m) => m !== member)
+                                    : [...current, member]
+                                  return { ...prev, members: next }
+                                })
+                              }
+                            >
+                              {member}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <label className="form-setlist-label">
+                      셋리스트 (아카이브 별도 표시)
+                      <textarea
+                        name="setlist"
+                        value={form.setlist}
+                        onChange={handleFormChange}
+                        placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                        rows="3"
+                      />
+                    </label>
+                  </>
+                )}
+
+                <label className="form-full-row">
                   장소
                   <input
                     name="place"
@@ -9285,7 +10351,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   주소 / 지도
                   <input
                     name="address"
@@ -9297,7 +10363,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   참고 사항
                   <textarea
                     name="details"
@@ -9310,7 +10376,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   참고 링크 주소
                   <input
                     name="related_link"
@@ -9324,7 +10390,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   링크 표시 문구
                   <input
                     name="related_link_text"
