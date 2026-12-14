@@ -4,20 +4,29 @@ import { Analytics } from '@vercel/analytics/react'
 import { Lunar } from 'lunar-javascript'
 
 const TYPE_COLORS = {
-  방송: '#2673C8',
-  '지역축제/행사': '#6D58D8',
-  기념일: '#D9C900',
-  대학축제: '#229B2F',
   '콘서트/팬미팅': '#E28C29',
+  페스티벌: '#D14D72',
+  대학축제: '#229B2F',
+  '축제/행사': '#6D58D8',
+  '지역축제/행사': '#6D58D8',
+  방송: '#2673C8',
+  기념일: '#D9C900',
 }
 
 const TYPE_OPTIONS = [
-  '방송',
-  '지역축제/행사',
-  '기념일',
-  '대학축제',
   '콘서트/팬미팅',
+  '페스티벌',
+  '대학축제',
+  '축제/행사',
+  '방송',
+  '기념일',
 ]
+
+function normalizeScheduleType(type) {
+  const value = String(type || '').trim()
+  if (value === '지역축제/행사') return '축제/행사'
+  return value || '축제/행사'
+}
 
 const YB_MEMBERS = ['윤도현', '박태희', '김진원', '허준']
 
@@ -1512,7 +1521,12 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       return
     }
 
-    setSchedules(data || [])
+    setSchedules(
+      (data || []).map((row) => ({
+        ...row,
+        schedule_type: normalizeScheduleType(row.schedule_type),
+      }))
+    )
     await loadRecurringTitleOverrides()
     setInitialCalendarDataLoaded(true)
   }
@@ -1728,8 +1742,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         schedule.event_date === candidate.event_date &&
         (schedule.event_time || '') ===
           (candidate.event_time || '') &&
-        schedule.schedule_type ===
-          candidate.schedule_type
+        normalizeScheduleType(schedule.schedule_type) ===
+          normalizeScheduleType(candidate.schedule_type)
       )
     })
   }
@@ -1828,8 +1842,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           title: schedule.title || '',
           calendar_title: schedule.calendar_title || '',
           schedule_type:
-            schedule.schedule_type ||
-            '지역축제/행사',
+            TYPE_OPTIONS.includes(normalizeScheduleType(schedule.schedule_type))
+              ? normalizeScheduleType(schedule.schedule_type)
+              : '축제/행사',
           event_date:
             schedule.event_date || '',
           event_time:
@@ -2148,7 +2163,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       title: schedule.title || '',
       calendar_title: schedule.calendar_title || '',
       schedule_type:
-        schedule.schedule_type || '방송',
+        TYPE_OPTIONS.includes(normalizeScheduleType(schedule.schedule_type))
+          ? normalizeScheduleType(schedule.schedule_type)
+          : '축제/행사',
       event_date: schedule.event_date || '',
       event_time: schedule.event_time
         ? schedule.event_time.slice(0, 5)
@@ -6921,6 +6938,127 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             white-space: nowrap;
           }
         }
+
+        /* =========================================================
+           캘린더 상단 다음 일정 배너 & 유형 범례
+           ========================================================= */
+        .next-schedule-banner {
+          width: 100%;
+          margin-bottom: 12px;
+          padding: 12px 14px;
+          border: 1px solid #442127;
+          border-radius: 13px;
+          background: linear-gradient(135deg, rgba(123, 32, 45, 0.2) 0%, #131313 70%);
+          color: #fff;
+          font-family: inherit;
+          text-align: left;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          cursor: pointer;
+          box-sizing: border-box;
+          transition: border-color 0.15s ease, transform 0.15s ease;
+        }
+
+        .next-schedule-banner:hover {
+          border-color: #7b202d;
+          transform: translateY(-1px);
+        }
+
+        .next-schedule-main {
+          min-width: 0;
+          flex: 1 1 auto;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .next-schedule-top {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+
+        .next-schedule-dday {
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: #7b202d;
+          color: #fff;
+          font-size: 10.5px;
+          font-weight: 800;
+          letter-spacing: 0.2px;
+        }
+
+        .next-schedule-type {
+          padding: 2px 7px;
+          border-radius: 5px;
+          color: #fff;
+          font-size: 10.5px;
+          font-weight: 700;
+        }
+
+        .next-schedule-title {
+          font-size: 14.5px;
+          font-weight: 750;
+          color: #fff;
+          overflow-wrap: anywhere;
+        }
+
+        .next-schedule-meta {
+          font-size: 12px;
+          color: #b4b4b4;
+          overflow-wrap: anywhere;
+        }
+
+        .next-schedule-arrow {
+          flex: 0 0 auto;
+          font-size: 16px;
+          color: #d99ba4;
+        }
+
+        .calendar-type-legend {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+          margin: 0 0 12px;
+        }
+
+        .calendar-legend-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 9px;
+          border: 1px solid #292929;
+          border-radius: 999px;
+          background: #121212;
+          color: #b8b8b8;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .calendar-legend-chip:hover {
+          border-color: #444;
+          color: #fff;
+        }
+
+        .calendar-legend-chip.active {
+          border-color: #7b202d;
+          background: #27161a;
+          color: #fff;
+        }
+
+        .calendar-legend-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
       `}</style>
       <header className="header">
         <div
@@ -8317,6 +8455,49 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               </div>
             )}
 
+            {(() => {
+              const todayIso = getLocalTodayIso()
+              const nextSchedule = calendarSchedules
+                .filter((s) => s.schedule_type !== '기념일' && (s.end_date || s.event_date || '') >= todayIso)
+                .sort((a, b) => (a.event_date || '').localeCompare(b.event_date || '') || (a.event_time || '99:99').localeCompare(b.event_time || '99:99'))[0]
+              if (!nextSchedule) return null
+              const targetDate = new Date(`${nextSchedule.event_date}T00:00:00`)
+              const baseDate = new Date(`${todayIso}T00:00:00`)
+              const diffDays = Math.round((targetDate - baseDate) / 86400000)
+              const ddayLabel = diffDays <= 0 ? 'D-DAY' : `D-${diffDays}`
+              return (
+                <button
+                  type="button"
+                  className="next-schedule-banner"
+                  onClick={() => handleEventClick(nextSchedule, nextSchedule.event_date)}
+                >
+                  <div className="next-schedule-main">
+                    <div className="next-schedule-top">
+                      <span className="next-schedule-dday">{ddayLabel}</span>
+                      <span
+                        className="next-schedule-type"
+                        style={{ backgroundColor: TYPE_COLORS[nextSchedule.schedule_type] || '#666' }}
+                      >
+                        {nextSchedule.schedule_type}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#9c8b8e' }}>다가오는 다음 일정</span>
+                    </div>
+                    <strong className="next-schedule-title">{nextSchedule.title}</strong>
+                    <span className="next-schedule-meta">
+                      {formatDateText(nextSchedule.event_date)}
+                      {nextSchedule.stage_time
+                        ? ` · YB 무대 ${nextSchedule.stage_time}`
+                        : nextSchedule.event_time
+                          ? ` · ${nextSchedule.event_time.slice(0, 5)}`
+                          : ''}
+                      {nextSchedule.place ? ` · ${nextSchedule.place}` : ''}
+                    </span>
+                  </div>
+                  <span className="next-schedule-arrow" aria-hidden="true">›</span>
+                </button>
+              )
+            })()}
+
             <div className="calendar-tools">
               <div className="calendar-search">
                 <span className="search-icon">
@@ -8376,6 +8557,29 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="calendar-type-legend" role="group" aria-label="일정 유형 빠른 필터">
+              {TYPE_OPTIONS.map((type) => {
+                const isSelected = filterTypes.includes(type)
+                return (
+                  <button
+                    type="button"
+                    key={type}
+                    className={isSelected ? 'calendar-legend-chip active' : 'calendar-legend-chip'}
+                    onClick={() =>
+                      setFilterTypes((prev) =>
+                        prev.includes(type)
+                          ? prev.filter((t) => t !== type)
+                          : [...prev, type]
+                      )
+                    }
+                  >
+                    <i className="calendar-legend-dot" style={{ backgroundColor: TYPE_COLORS[type] || '#999' }} />
+                    <span>{type}</span>
+                  </button>
+                )
+              })}
             </div>
 
             {(searchText ||
@@ -10142,25 +10346,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       handleFormChange
                     }
                   >
-                    <option value="방송">
-                      방송
-                    </option>
-
-                    <option value="지역축제/행사">
-                      지역축제/행사
-                    </option>
-
-                    <option value="기념일">
-                      기념일
-                    </option>
-
-                    <option value="대학축제">
-                      대학축제
-                    </option>
-
-                    <option value="콘서트/팬미팅">
-                      콘서트/팬미팅
-                    </option>
+                    {TYPE_OPTIONS.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
