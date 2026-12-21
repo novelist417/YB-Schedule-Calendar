@@ -8387,11 +8387,15 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         </span>
                       </div>
                       <div className="recap-stat-card">
-                        <span className="recap-stat-label">함께 기록된 셋리스트</span>
-                        <strong className="recap-stat-value">
-                          {attendedPast.filter((s) => String(s.setlist || '').trim()).length}개
+                        <span className="recap-stat-label">가장 많이 들은 곡</span>
+                        <strong className="recap-stat-value" style={{ fontSize: 19, overflowWrap: 'anywhere' }}>
+                          {topHeardSongs[0] ? topHeardSongs[0].title : '-'}
                         </strong>
-                        <span className="recap-stat-sub">내가 본 무대 중 아카이빙된 공연</span>
+                        <span className="recap-stat-sub">
+                          {topHeardSongs[0]
+                            ? `${topHeardSongs[0].count}회 · 총 ${topHeardSongs.length}곡 관람`
+                            : '셋리스트가 등록되면 집계돼요'}
+                        </span>
                       </div>
                     </div>
 
