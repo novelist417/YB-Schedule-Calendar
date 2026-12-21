@@ -8,9 +8,11 @@ const TYPE_COLORS = {
   페스티벌: '#D14D72',
   대학축제: '#229B2F',
   '축제/행사': '#6D58D8',
-  '지역축제/행사': '#6D58D8',
   방송: '#2673C8',
+  음원발매: '#2A9D8F',
+  예매일정: '#C94A6A',
   기념일: '#D9C900',
+  '지역축제/행사': '#6D58D8',
 }
 
 const TYPE_OPTIONS = [
@@ -19,8 +21,12 @@ const TYPE_OPTIONS = [
   '대학축제',
   '축제/행사',
   '방송',
+  '음원발매',
+  '예매일정',
   '기념일',
 ]
+
+const NON_PERFORMANCE_TYPES = ['기념일', '예매일정', '음원발매']
 
 function normalizeScheduleType(type) {
   const value = String(type || '').trim()
@@ -2459,13 +2465,16 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       updated_at: new Date().toISOString(),
     }
 
+    const isStageSchedule = !NON_PERFORMANCE_TYPES.includes(form.schedule_type)
+    const canSelectMembers = form.schedule_type !== '기념일' && form.schedule_type !== '예매일정'
+
     const extendedPayload = {
       ...corePayload,
-      stage_time: form.schedule_type === '기념일' ? null : (form.stage_time.trim() || null),
-      rehearsal_time: form.schedule_type === '기념일' ? null : (form.rehearsal_time.trim() || null),
-      members: form.schedule_type === '기념일'
-        ? null
-        : (Array.isArray(form.members) && form.members.length ? form.members : null),
+      stage_time: isStageSchedule ? (form.stage_time.trim() || null) : null,
+      rehearsal_time: isStageSchedule ? (form.rehearsal_time.trim() || null) : null,
+      members: canSelectMembers
+        ? (Array.isArray(form.members) && form.members.length ? form.members : null)
+        : null,
     }
 
     const savePayload = async (dataToSave) => {
@@ -4457,7 +4466,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         /* 일정 유형 필터 팝업: 캘린더 상단 및 주간 달력에 가려지지 않도록 표시 영역 확보 */
         .calendar-tools { position: relative !important; z-index: 80 !important; overflow: visible !important; }
         .schedule-type-filter-wrap { position: relative !important; z-index: 90 !important; overflow: visible !important; }
-        .schedule-type-filter-panel { z-index: 9999 !important; }
+        .schedule-type-filter-panel { z-index: 95 !important; }
+        .overlay { z-index: 1200 !important; }
         .calendar-card, .week-timetable-card, .timetable-scroll { overflow: visible; }
         @media (max-width: 700px) {
           .calendar-tools { z-index: 80 !important; }
@@ -8221,7 +8231,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           </section>
         ) : page === 'archive' ? (() => {
           const todayIso = getLocalTodayIso()
-          const nonRecurring = schedules.filter((s) => s.recurrence_type !== 'yearly' && s.schedule_type !== '기념일')
+          const nonRecurring = schedules.filter(
+            (s) => s.recurrence_type !== 'yearly' && !NON_PERFORMANCE_TYPES.includes(s.schedule_type)
+          )
           const yearSet = new Set([String(new Date().getFullYear())])
           nonRecurring.forEach((s) => {
             if (s.event_date) yearSet.add(s.event_date.slice(0, 4))
@@ -10771,7 +10783,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                {form.schedule_type !== '기념일' && (
+                {!NON_PERFORMANCE_TYPES.includes(form.schedule_type) && (
                   <>
                     <label>
                       YB 무대 시간
@@ -10792,8 +10804,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         placeholder="예: 15:00"
                       />
                     </label>
+                  </>
+                )}
 
-                    <div className="form-member-field">
+                {form.schedule_type !== '기념일' && form.schedule_type !== '예매일정' && (
+                  <div className="form-member-field">
                       <div className="form-member-head">
                         <span>참가 멤버 (리캡 집계용)</span>
                         <button
@@ -10838,7 +10853,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         })}
                       </div>
                     </div>
-                  </>
                 )}
 
                 <label className="form-full-row">
