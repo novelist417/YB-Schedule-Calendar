@@ -92,13 +92,21 @@ function normalizeInfoCompare(text) {
 
 function cleanEventInfoContent(rawContent) {
   return String(rawContent || '')
-    .replace(/^(?:답변|질문|A|Q)\s*[:.]\s*/gi, '')
-    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, '')
     .replace(/\s*\+\s*/g, ' ')
+    .replace(/^(?:[^?!.\n]{3,90}[?？]\s*(?:\([^)]{1,30}\)\s*)?)+/g, '')
+    .replace(/^(?:답변|질문|A|Q)\s*[:.]?\s*/gi, '')
+    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, '')
+    .replace(/\s*(?:대회요강|상세\s*일정|공지사항|자주\s*묻는\s*질문)\s*(?:전체|상세)?\s*보기\s*→\s*(?:Q\.?)?/gi, ' ')
+    .replace(/\s*참가\s*기념품(?:\s*확대\s*보기)+/gi, ' ')
+    .replace(/\s*행사\s*안내의\s*최신\s*여부는\s*승인\s*전에\s*재확인\s*필요\.?/gi, ' ')
+    .replace(/^공식\s*홈페이지\s*안내\s+/i, '')
+    .replace(/::+/g, ':')
+    .replace(/([가-힣a-zA-Z0-9)])\.([가-힣])/g, '$1. $2')
     .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
     .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
+    .replace(/ {2,}/g, ' ')
     .trim()
 }
 
@@ -111,6 +119,7 @@ function isNoiseEventInfoItem(rawTitle, content) {
   const t = String(rawTitle || '').trim()
   const c = String(content || '').trim()
   if (!c) return true
+  if (normalizeInfoCompare(t) === normalizeInfoCompare(c) && c.length < 40) return true
   if (/자동\s*수집\s*후보\s*[—-]\s*내용\s*확인\s*필요/i.test(c)) return true
   if (/^전체\s*보기\s*→\s*Q$/i.test(c) || /^전체\s*보기\s*→\s*Q$/i.test(t)) return true
   if (/주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(t) || /주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(c)) return true
@@ -174,8 +183,11 @@ function cleanEventInfoTitle(rawTitle, content, category) {
     .replace(/\s+/g, ' ')
     .trim()
 
-  if (/\?\s*\+\s*/.test(title)) {
-    title = title.split(/\s*\+\s*/)[0].trim()
+  if (title.includes(' + ')) {
+    const [left] = title.split(/\s*\+\s*/)
+    if (left && (/[?？]/.test(left) || left.length <= 65)) {
+      title = left.trim()
+    }
   }
 
   const hadQuestionForm =
@@ -328,6 +340,15 @@ function getTopicMergeSpec(item) {
     }
   }
 
+  if (tabGroup === 'entry') {
+    if (/(반입|보안검색|음식물|취식|캠핑\s*의자)/.test(title)) {
+      return { key: 'entry:반입물품', category: '입장', title: '반입 가능·금지 물품 안내' }
+    }
+    if (/(관객\s*입장|입장\s*시간|티켓부스)/.test(title)) {
+      return { key: 'entry:입장시간', category: '입장', title: '티켓부스·관객 입장 시간' }
+    }
+  }
+
   if (tabGroup === 'transport') {
     if (/(셔틀|순환버스)/.test(title) && !/장소·교통/.test(title)) {
       return { key: 'transport:셔틀', category: '셔틀', title: '셔틀버스 운행·탑승 안내' }
@@ -460,11 +481,13 @@ function splitReadableInfoBlocks(text) {
           .map((s) => s.trim())
           .filter(Boolean)
         if (sentences.length >= 2) {
-          blocks.push(...sentences)
+          blocks.push(...sentences.filter((s) => !/[?？]\s*$/.test(s)))
           continue
         }
       }
-      blocks.push(chunk)
+      if (!/[?？]\s*$/.test(chunk)) {
+        blocks.push(chunk)
+      }
     }
   }
   return blocks
