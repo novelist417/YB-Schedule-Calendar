@@ -613,6 +613,7 @@ function App() {
   const [archiveTab, setArchiveTab] = useState('recap')
   const [archiveYear, setArchiveYear] = useState('all')
   const [archiveSearch, setArchiveSearch] = useState('')
+  const [showAllTopSongs, setShowAllTopSongs] = useState(false)
   const [focusedArchiveScheduleId, setFocusedArchiveScheduleId] = useState(null)
   const [archiveAddScheduleId, setArchiveAddScheduleId] = useState('')
   const [editingSetlistSchedule, setEditingSetlistSchedule] = useState(null)
@@ -6938,6 +6939,79 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           color: #888;
         }
 
+        .recap-songs-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .recap-song-row {
+          display: grid;
+          grid-template-columns: 28px minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 10px;
+          padding: 9px 11px;
+          border: 1px solid #242424;
+          border-radius: 10px;
+          background: #0d0d0d;
+        }
+
+        .recap-song-rank {
+          width: 24px;
+          height: 24px;
+          border-radius: 7px;
+          background: #1d1d1d;
+          color: #9e9e9e;
+          font-size: 11px;
+          font-weight: 800;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .recap-song-rank.is-top {
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .recap-song-main {
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+
+        .recap-song-title {
+          font-size: 13px;
+          font-weight: 700;
+          color: #f3f3f3;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .recap-song-bar {
+          height: 4px;
+          border-radius: 999px;
+          background: #1f1f1f;
+          overflow: hidden;
+        }
+
+        .recap-song-bar > i {
+          display: block;
+          height: 100%;
+          border-radius: 999px;
+          background: #7b202d;
+        }
+
+        .recap-song-count {
+          font-size: 13px;
+          font-weight: 800;
+          color: #f0b5be;
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+
         .recap-members-card {
           padding: 16px;
           border: 1px solid #2b2b2b;
@@ -8176,6 +8250,29 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           const maxMemberCount = Math.max(1, ...memberCounts.map((m) => m.count))
           const hasUnlabeledMembers = attendedPast.some((s) => !Array.isArray(s.members) || s.members.length === 0)
 
+          const songCountMap = new Map()
+          attendedPast.forEach((schedule) => {
+            const songs = parseSetlistLines(schedule.setlist)
+            if (!songs.length) return
+            const seenInShow = new Set()
+            songs.forEach((song) => {
+              const key = song.replace(/\s+/g, '').toLowerCase()
+              if (!key || seenInShow.has(key)) return
+              seenInShow.add(key)
+              const current = songCountMap.get(key)
+              if (current) {
+                current.count += 1
+              } else {
+                songCountMap.set(key, { title: song, count: 1 })
+              }
+            })
+          })
+          const topHeardSongs = [...songCountMap.values()].sort(
+            (a, b) => b.count - a.count || a.title.localeCompare(b.title, 'ko')
+          )
+          const maxSongCount = Math.max(1, ...topHeardSongs.map((s) => s.count))
+          const displayedTopSongs = showAllTopSongs ? topHeardSongs : topHeardSongs.slice(0, 10)
+
           const setlistQuery = archiveSearch.trim().toLowerCase()
           const setlistSchedules = nonRecurring
             .filter((s) => String(s.setlist || '').trim().length > 0 && matchYear(s))
@@ -8304,6 +8401,48 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                           </div>
                         ))}
                       </div>
+                    </div>
+
+                    <div className="recap-members-card">
+                      <div className="recap-members-head">
+                        <strong>내가 가장 많이 들은 곡 순위</strong>
+                        <span>내가 참석한 공연 셋리스트 기준 · 총 {topHeardSongs.length}곡</span>
+                      </div>
+                      {topHeardSongs.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: 12.5, color: '#888', lineHeight: 1.5 }}>
+                          참석한 공연에 셋리스트가 등록되면 가장 많이 들은 곡 순위가 자동으로 집계됩니다.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="recap-songs-list">
+                            {displayedTopSongs.map((song, idx) => (
+                              <div className="recap-song-row" key={song.title}>
+                                <span className={idx < 3 ? 'recap-song-rank is-top' : 'recap-song-rank'}>
+                                  {idx + 1}
+                                </span>
+                                <div className="recap-song-main">
+                                  <strong className="recap-song-title">{song.title}</strong>
+                                  <div className="recap-song-bar">
+                                    <i style={{ width: `${Math.max(12, Math.round((song.count / maxSongCount) * 100))}%` }} />
+                                  </div>
+                                </div>
+                                <span className="recap-song-count">{song.count}회</span>
+                              </div>
+                            ))}
+                          </div>
+                          {topHeardSongs.length > 10 && (
+                            <div style={{ display: 'flex', justifyContent: 'center' }}>
+                              <button
+                                type="button"
+                                className="archive-card-btn"
+                                onClick={() => setShowAllTopSongs((prev) => !prev)}
+                              >
+                                {showAllTopSongs ? '상위 10곡만 보기' : `전체 ${topHeardSongs.length}곡 모두 보기`}
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
 
                     {attendedUpcoming.length > 0 && (
