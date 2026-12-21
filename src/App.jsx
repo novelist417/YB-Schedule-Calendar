@@ -615,6 +615,9 @@ function App() {
   const [archiveSearch, setArchiveSearch] = useState('')
   const [focusedArchiveScheduleId, setFocusedArchiveScheduleId] = useState(null)
   const [archiveAddScheduleId, setArchiveAddScheduleId] = useState('')
+  const [editingSetlistSchedule, setEditingSetlistSchedule] = useState(null)
+  const [setlistDraft, setSetlistDraft] = useState('')
+  const [setlistSaving, setSetlistSaving] = useState(false)
   const [guideImages, setGuideImages] = useState([])
   const [guideLoading, setGuideLoading] = useState(false)
   const [guideMessage, setGuideMessage] = useState('')
@@ -2462,7 +2465,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       members: form.schedule_type === '기념일'
         ? null
         : (Array.isArray(form.members) && form.members.length ? form.members : null),
-      setlist: form.schedule_type === '기념일' ? null : (form.setlist.trim() || null),
     }
 
     const savePayload = async (dataToSave) => {
@@ -2514,8 +2516,36 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedSchedule(null)
 
     if (schemaMissingNotice) {
-      alert('기본 일정은 저장되었습니다.\n무대 시간·참가 멤버·셋리스트를 저장하려면 테스트 Supabase에 컬럼 추가 SQL을 1회 실행해 주세요.')
+      alert('기본 일정은 저장되었습니다.\n무대 시간·참가 멤버를 저장하려면 테스트 Supabase에 컬럼 추가 SQL을 1회 실행해 주세요.')
     }
+  }
+
+  function openSetlistEditor(schedule) {
+    if (!isAdmin || !schedule) return
+    setEditingSetlistSchedule(schedule)
+    setSetlistDraft(schedule.setlist || '')
+  }
+
+  async function handleSaveSetlistOnly(e) {
+    e.preventDefault()
+    if (!isAdmin || !editingSetlistSchedule) return
+    setSetlistSaving(true)
+    const { error } = await supabase
+      .from('schedules')
+      .update({
+        setlist: setlistDraft.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', editingSetlistSchedule.id)
+    setSetlistSaving(false)
+    if (error) {
+      alert(`셋리스트 저장에 실패했습니다.\n${error.message}`)
+      return
+    }
+    setEditingSetlistSchedule(null)
+    setSetlistDraft('')
+    setArchiveAddScheduleId('')
+    await loadSchedules()
   }
 
   async function handleDeleteSchedule(
@@ -8430,7 +8460,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                 일정 상세 보기
                               </button>
                               {isAdmin && (
-                                <button type="button" className="archive-card-btn" onClick={() => openEditForm(schedule)}>
+                                <button type="button" className="archive-card-btn" onClick={() => openSetlistEditor(schedule)}>
                                   셋리스트 수정
                                 </button>
                               )}
@@ -8441,9 +8471,40 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </div>
                   )}
 
-                  {isAdmin && schedulesWithoutSetlist.length > 0 && (
+                  {isAdmin && editingSetlistSchedule && (
+                    <form className="archive-card" onSubmit={handleSaveSetlistOnly} style={{ borderColor: '#7b202d' }}>
+                      <div className="archive-card-top">
+                        <div>
+                          <strong style={{ fontSize: 14, color: '#fff' }}>셋리스트 등록 · 수정</strong>
+                          <p style={{ margin: '4px 0 0', fontSize: 12, color: '#aaa' }}>
+                            {formatDateText(editingSetlistSchedule.event_date)} · {editingSetlistSchedule.title}
+                          </p>
+                        </div>
+                        <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
+                          닫기
+                        </button>
+                      </div>
+                      <textarea
+                        value={setlistDraft}
+                        onChange={(e) => setSetlistDraft(e.target.value)}
+                        rows={6}
+                        placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 9, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13, lineHeight: 1.55, fontFamily: 'inherit', resize: 'vertical' }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
+                          취소
+                        </button>
+                        <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px', height: 36 }} disabled={setlistSaving}>
+                          {setlistSaving ? '저장 중…' : '셋리스트 저장'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isAdmin && schedulesWithoutSetlist.length > 0 && !editingSetlistSchedule && (
                     <div className="archive-admin-add-box">
-                      <span style={{ fontSize: 12, color: '#aaa' }}>등록된 일정에 셋리스트·참가 멤버 바로 추가하기</span>
+                      <span style={{ fontSize: 12, color: '#aaa' }}>공연 끝난 일정에 셋리스트 등록하기</span>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', justifyContent: 'flex-end' }}>
                         <select
                           value={archiveAddScheduleId}
@@ -8463,10 +8524,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                           disabled={!archiveAddScheduleId}
                           onClick={() => {
                             const target = schedulesWithoutSetlist.find((s) => String(s.id) === String(archiveAddScheduleId))
-                            if (target) openEditForm(target)
+                            if (target) openSetlistEditor(target)
                           }}
                         >
-                          선택 일정 편집
+                          셋리스트 작성
                         </button>
                       </div>
                     </div>
@@ -9515,18 +9576,14 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                           <div className="detail-meta-row">
                             <strong className="detail-meta-label">장소</strong>
                             <span className="detail-meta-value">
-                              {selectedSchedule.address ? (
-                                <a
-                                  className="place-link"
-                                  href={getAddressHref(selectedSchedule.address)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {selectedSchedule.place} ↗
-                                </a>
-                              ) : (
-                                <span className="place-text">{selectedSchedule.place}</span>
-                              )}
+                              <a
+                                className="place-link"
+                                href={getAddressHref(selectedSchedule.address || selectedSchedule.place)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {selectedSchedule.place} ↗
+                              </a>
                             </span>
                           </div>
                         )}
@@ -9560,21 +9617,31 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                           </div>
                         )}
 
-                        {selectedSchedule.related_link && (
-                          <div className="detail-meta-row">
-                            <strong className="detail-meta-label">참고 링크</strong>
-                            <span className="detail-meta-value">
-                              <a
-                                className="reference-link"
-                                href={selectedSchedule.related_link}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {selectedSchedule.related_link_text || '링크 열기'} ↗
-                              </a>
-                            </span>
-                          </div>
-                        )}
+                        {(() => {
+                          const autoOfficialUrl = !selectedSchedule.related_link
+                            ? (eventInfoItems.find((item) => item.source_url)?.source_url || '')
+                            : ''
+                          const linkHref = selectedSchedule.related_link || autoOfficialUrl
+                          if (!linkHref) return null
+                          const linkText = selectedSchedule.related_link
+                            ? (selectedSchedule.related_link_text || '링크 열기')
+                            : '공식 안내 페이지'
+                          return (
+                            <div className="detail-meta-row">
+                              <strong className="detail-meta-label">참고 링크</strong>
+                              <span className="detail-meta-value">
+                                <a
+                                  className="reference-link"
+                                  href={linkHref}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {linkText} ↗
+                                </a>
+                              </span>
+                            </div>
+                          )
+                        })()}
 
                         {selectedSchedule.details && (
                           <div className="detail-meta-row">
@@ -10632,17 +10699,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         })}
                       </div>
                     </div>
-
-                    <label className="form-setlist-label">
-                      셋리스트 (아카이브 별도 표시)
-                      <textarea
-                        name="setlist"
-                        value={form.setlist}
-                        onChange={handleFormChange}
-                        placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
-                        rows="3"
-                      />
-                    </label>
                   </>
                 )}
 
@@ -10659,14 +10715,14 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 </label>
 
                 <label className="form-full-row">
-                  주소 / 지도
+                  주소 / 지도 (선택)
                   <input
                     name="address"
                     value={form.address}
                     onChange={
                       handleFormChange
                     }
-                    placeholder="주소 또는 지도 링크"
+                    placeholder="비워두면 장소 이름으로 네이버 지도가 자동 연결됩니다"
                   />
                 </label>
 
