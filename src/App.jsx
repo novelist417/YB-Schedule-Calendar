@@ -5,14 +5,14 @@ import { Lunar } from 'lunar-javascript'
 
 const TYPE_COLORS = {
   '콘서트/팬미팅': '#E28C29',
-  페스티벌: '#D14D72',
+  페스티벌: '#D9468F',
   대학축제: '#229B2F',
-  '축제/행사': '#6D58D8',
+  '축제/행사': '#7C5CFF',
   방송: '#2673C8',
-  음원발매: '#2A9D8F',
-  예매일정: '#C94A6A',
-  기념일: '#D9C900',
-  '지역축제/행사': '#6D58D8',
+  음원발매: '#00B4D8',
+  예매일정: '#E03E36',
+  기념일: '#E5C700',
+  '지역축제/행사': '#7C5CFF',
 }
 
 const TYPE_OPTIONS = [
@@ -8965,6 +8965,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     {TYPE_OPTIONS.map((type) => (
                       <label key={type} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 2px', cursor: 'pointer' }}>
                         <input type="checkbox" checked={filterTypes.includes(type)} onChange={(e) => setFilterTypes((prev) => e.target.checked ? [...prev, type] : prev.filter((item) => item !== type))} />
+                        <i className="calendar-legend-dot" style={{ backgroundColor: TYPE_COLORS[type] || '#999' }} />
                         <span>{type}</span>
                       </label>
                     ))}
@@ -8972,29 +8973,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </div>
                 )}
               </div>
-            </div>
-
-            <div className="calendar-type-legend" role="group" aria-label="일정 유형 빠른 필터">
-              {TYPE_OPTIONS.map((type) => {
-                const isSelected = filterTypes.includes(type)
-                return (
-                  <button
-                    type="button"
-                    key={type}
-                    className={isSelected ? 'calendar-legend-chip active' : 'calendar-legend-chip'}
-                    onClick={() =>
-                      setFilterTypes((prev) =>
-                        prev.includes(type)
-                          ? prev.filter((t) => t !== type)
-                          : [...prev, type]
-                      )
-                    }
-                  >
-                    <i className="calendar-legend-dot" style={{ backgroundColor: TYPE_COLORS[type] || '#999' }} />
-                    <span>{type}</span>
-                  </button>
-                )
-              })}
             </div>
 
             {(searchText ||
