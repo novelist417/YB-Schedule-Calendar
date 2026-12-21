@@ -4917,60 +4917,56 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         @media (max-width: 700px) {
-          /* 월간 달력 모바일: 날짜 칸 너비를 기준으로 일정 배경을 클리핑 */
-          .calendar-grid {
-            grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
-            width: 100% !important;
-            min-width: 0 !important;
-          }
-
           .calendar-day {
             min-width: 0 !important;
             max-width: 100% !important;
             width: 100% !important;
-            /* 모바일에서는 날짜 칸의 왼쪽 내부 여백을 없애 강조색 줄을 왼쪽으로 붙임 */
-            padding-left: 0 !important;
+            min-height: 82px !important;
+            height: auto !important;
+            padding: 5px 3px 6px !important;
             box-sizing: border-box !important;
             overflow: hidden !important;
+          }
+
+          .calendar-day .date-number {
+            top: 5px !important;
+            left: 6px !important;
+            font-size: 12px !important;
+          }
+
+          .calendar-day.today .date-number {
+            top: 5px !important;
+            left: 6px !important;
           }
 
           .calendar-day .events {
+            position: static !important;
             display: flex !important;
             flex-direction: column !important;
-            gap: 1px !important;
-            margin-top: -4px !important;
-            /* 일정 목록 자체를 왼쪽으로 넓혀 날짜 칸의 좌우 안쪽 여백 제거 */
-            margin-left: -6px !important;
-            margin-right: -6px !important;
-            width: calc(100% + 12px) !important;
-            max-width: none !important;
-            padding-left: 0 !important;
-            padding-right: 0 !important;
+            gap: 2px !important;
+            margin: 22px 0 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            padding: 0 !important;
             box-sizing: border-box !important;
-            transform: translateY(-3px) !important;
-            max-height: 38px !important;
-            overflow: hidden !important;
+            transform: none !important;
+            max-height: none !important;
+            overflow: visible !important;
           }
 
-          .calendar-day .event {
-            min-height: 18px !important;
-            height: 18px !important;
-            flex: 0 0 18px !important;
-            margin: 0 !important;
-          }
-
-          /* 목록 컨테이너만 좌우로 확장했으므로 각 일정은 컨테이너 너비를 그대로 사용 */
           .calendar-day .event {
             position: relative !important;
             left: 0 !important;
             box-sizing: border-box !important;
             width: 100% !important;
-            flex: 0 0 100% !important;
+            min-height: 15px !important;
+            height: auto !important;
+            flex: 0 0 auto !important;
             min-width: 0 !important;
             max-width: 100% !important;
             margin: 0 !important;
             padding: 0 !important;
-            overflow: visible !important;
+            overflow: hidden !important;
           }
 
           .calendar-day .event-title-row {
@@ -4986,20 +4982,20 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day .event-title {
-            font-size: 11px !important;
-            line-height: 1.05 !important;
-            padding: 2px 2px 2px 2px !important;
+            font-size: 10px !important;
+            line-height: 1.2 !important;
+            letter-spacing: -0.5px !important;
+            padding: 2px 2px 2px 4px !important;
             text-overflow: clip !important;
           }
 
           .calendar-day .event-title-row:has(.attendance-icon) .event-title {
-            /* 참석 아이콘 옆의 불필요한 간격을 줄여 일정명 표시 공간 확보 */
-            padding-left: 8px !important;
+            padding-left: 11px !important;
             padding-right: 1px !important;
           }
 
           .calendar-day .attendance-icon {
-            left: 1px !important;
+            left: 2px !important;
             width: 7px !important;
             height: 7px !important;
             font-size: 5px !important;
@@ -5448,9 +5444,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
         }
 
-        .add-schedule-menu { position: relative; flex: 0 0 auto; }
+        .calendar-header { position: relative; z-index: 95; }
+        .add-schedule-menu { position: relative; flex: 0 0 auto; z-index: 120; }
         .add-schedule-chevron { display: inline-block; margin-left: 4px; opacity: .75; }
-        .add-schedule-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 170px; padding: 5px; border: 1px solid #383838; border-radius: 10px; background: #1b1b1b; box-shadow: 0 10px 24px rgba(0,0,0,.28); }
+        .add-schedule-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; left: auto; z-index: 130; min-width: 170px; max-width: calc(100vw - 24px); padding: 5px; border: 1px solid #383838; border-radius: 10px; background: #1b1b1b; box-shadow: 0 10px 24px rgba(0,0,0,.45); box-sizing: border-box; }
         .add-schedule-menu-panel button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: #eee; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
         .add-schedule-menu-panel button:hover { background: #2a2a2a; }
 
@@ -5747,7 +5744,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
           .admin-list-actions .add-schedule-menu { flex: 1 1 0; }
           .admin-list-actions .add-schedule-menu > .add-schedule-button { width: 100%; }
-          .add-schedule-menu-panel { left: 0; right: auto; }
+          .add-schedule-menu-panel { left: auto !important; right: 0 !important; z-index: 130 !important; }
 
           .auto-import-context {
             grid-template-columns: 1fr 1fr;
@@ -5863,6 +5860,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             box-sizing: border-box !important;
           }
 
+          .schedule-form-sheet {
+            overflow-x: hidden !important;
+          }
+
+          .schedule-form label {
+            min-width: 0 !important;
+          }
+
+          .schedule-form input,
+          .schedule-form select,
+          .schedule-form textarea {
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+          }
+
           .schedule-view-sheet {
             align-self: center !important;
             width: calc(100% - 20px) !important;
@@ -5941,6 +5954,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           /* 모바일 모달 하단의 불필요한 빈 공간 제거 */
+          .schedule-form-sheet {
+            overflow-x: hidden !important;
+          }
+
+          .schedule-form label {
+            min-width: 0 !important;
+          }
+
+          .schedule-form input,
+          .schedule-form select,
+          .schedule-form textarea {
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+          }
+
           .schedule-view-sheet {
             padding-bottom: 4px !important;
           }
@@ -8842,15 +8871,15 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   aria-label="Calendar view"
                 >
                   <option value="month">
-                    Month
+                    월간
                   </option>
 
                   <option value="week">
-                    Week
+                    주간
                   </option>
 
                   <option value="agenda">
-                    Agenda
+                    목록
                   </option>
                 </select>
               </div>
