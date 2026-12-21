@@ -287,6 +287,60 @@ function isCoreScheduleInfoItem(item) {
   return /(행사\s*일정|공연\s*시간|공연시간|라이브\s*공연|타임\s*테이블|타임테이블|프로그램\s*일정|페스티벌\s*운영\s*시간|페스티벌\s*운영시간|행사장\s*운영\s*시간|행사장\s*운영시간|운영\s*일정|개장\s*시간)/i.test(title)
 }
 
+function getEventInfoTabGroup(item) {
+  const cat = String(item?.category || '').trim()
+  if (cat === '예매') return 'basic'
+  if (cat === '주차' || cat === '교통' || cat === '셔틀') return 'transport'
+  if (cat === '입장' || cat === '취소/변경') return 'entry'
+  if (isCoreScheduleInfoItem(item)) return 'basicSchedule'
+  return 'etc'
+}
+
+function getTopicMergeSpec(item) {
+  const tabGroup = getEventInfoTabGroup(item)
+  const title = String(item?.displayTitle || item?.title || '').trim()
+  const cat = String(item?.category || '').trim()
+
+  if (tabGroup === 'transport') {
+    if (/(셔틀|순환버스)/.test(title) && !/장소·교통/.test(title)) {
+      return { key: 'transport:셔틀', category: '셔틀', title: '셔틀버스 운행·탑승 안내' }
+    }
+    if (cat === '주차' && /(주차|요금|위치)/.test(title)) {
+      return { key: 'transport:주차', category: '주차', title: '주차장 위치·요금 안내' }
+    }
+    if (cat === '교통' && /(대중교통|지하철|버스|오시는\s*길|교통)/.test(title)) {
+      return { key: 'transport:교통', category: '교통', title: '대중교통·오시는 길 안내' }
+    }
+  }
+
+  return {
+    key: `${tabGroup}:${title}`,
+    category: cat || '기타',
+    title,
+  }
+}
+
+function mergeEventInfoContents(contents) {
+  const lines = []
+  const seen = new Set()
+  for (const raw of contents) {
+    const splitLines = String(raw || '')
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    for (const line of splitLines) {
+      const key = normalizeInfoCompare(line)
+      if (!key) continue
+      if ([...seen].some((existing) => existing === key || (existing.length >= 20 && existing.includes(key)) || (key.length >= 20 && key.includes(existing)))) {
+        continue
+      }
+      seen.add(key)
+      lines.push(line)
+    }
+  }
+  return lines.join('\n')
+}
+
 function prepareEventInfoItems(rawItems) {
   if (!Array.isArray(rawItems) || !rawItems.length) return []
   const cleaned = rawItems
@@ -303,11 +357,11 @@ function prepareEventInfoItems(rawItems) {
     })
     .filter(Boolean)
 
-  // 동일/포함 중복 내용 제거
+  // 1) 동일/포함 중복 내용 제거
   const deduped = []
   for (const item of cleaned) {
     const existingIdx = deduped.findIndex((kept) => {
-      if (kept.category !== item.category) return false
+      if (getEventInfoTabGroup(kept) !== getEventInfoTabGroup(item)) return false
       if (!kept._contentKey || !item._contentKey) return false
       if (kept._contentKey === item._contentKey) return true
       const shorter = kept._contentKey.length <= item._contentKey.length ? kept._contentKey : item._contentKey
@@ -326,33 +380,32 @@ function prepareEventInfoItems(rawItems) {
     deduped.push(item)
   }
 
-  // 같은 제목이 여러 개 남아 구분이 안 되는 경우 내용 핵심 키워드로 구분
-  const titleCounts = deduped.reduce((acc, item) => {
-    const key = `${item.category}|${item.displayTitle}`
-    acc[key] = (acc[key] || 0) + 1
-    return acc
-  }, {})
-
-  const finalCounts = {}
-  return deduped.map((item) => {
-    const key = `${item.category}|${item.displayTitle}`
-    let nextTitle = item.displayTitle
-    if (titleCounts[key] > 1) {
-      const snippet = buildShortSnippet(item.content, item.displayTitle)
-      if (snippet) {
-        nextTitle = `${item.displayTitle} · ${snippet}`
+  // 2) 같은 주제(셔틀 탑승+운행, 주차 위치+요금, 동일 제목 등) 항목을 하나로 통합
+  const mergedMap = new Map()
+  for (const item of deduped) {
+    const spec = getTopicMergeSpec(item)
+    const existing = mergedMap.get(spec.key)
+    if (!existing) {
+      mergedMap.set(spec.key, {
+        ...item,
+        category: spec.category,
+        displayTitle: spec.title,
+        mergedIds: [item.id],
+        _contents: [item.content],
+      })
+    } else {
+      existing._contents.push(item.content)
+      existing.mergedIds.push(item.id)
+      if (!existing.source_url && item.source_url) {
+        existing.source_url = item.source_url
       }
     }
-    const finalKey = `${item.category}|${nextTitle}`
-    finalCounts[finalKey] = (finalCounts[finalKey] || 0) + 1
-    if (finalCounts[finalKey] > 1 && titleCounts[key] > 1) {
-      nextTitle = `${nextTitle} (${finalCounts[finalKey]})`
-    }
-    return {
-      ...item,
-      displayTitle: nextTitle,
-    }
-  })
+  }
+
+  return [...mergedMap.values()].map((entry) => ({
+    ...entry,
+    content: mergeEventInfoContents(entry._contents),
+  }))
 }
 
 function renderContentWithLinks(text) {
@@ -1306,21 +1359,30 @@ function App() {
 
   async function hideEventInfoItemFromDetail(item) {
     if (!isAdmin || !item?.id) return
-    if (!window.confirm('이 안내 항목을 상세 화면에서 숨길까요?')) return
-    const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
-      p_item_id: item.id,
-      p_action: 'reject',
-      p_category: String(item.category || '기타').trim(),
-      p_title: String(item.title || '').trim(),
-      p_content: String(item.content || '').trim(),
-      p_source_url: item.source_url || null,
-    })
-    if (error) {
-      console.error('일정 정보 숨김 실패:', error)
-      alert(`숨김 처리하지 못했습니다: ${error.message}`)
-      return
+    const targetIds = Array.isArray(item.mergedIds) && item.mergedIds.length ? item.mergedIds : [item.id]
+    const confirmMsg =
+      targetIds.length > 1
+        ? `합쳐진 ${targetIds.length}개 원본 항목을 모두 상세 화면에서 숨길까요?`
+        : '이 안내 항목을 상세 화면에서 숨길까요?'
+    if (!window.confirm(confirmMsg)) return
+    for (const targetId of targetIds) {
+      const original = eventInfoItems.find((entry) => entry.id === targetId) || item
+      const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+        p_item_id: targetId,
+        p_action: 'reject',
+        p_category: String(original.category || '기타').trim(),
+        p_title: String(original.title || '').trim(),
+        p_content: String(original.content || '').trim(),
+        p_source_url: original.source_url || null,
+      })
+      if (error) {
+        console.error('일정 정보 숨김 실패:', error)
+        alert(`숨김 처리하지 못했습니다: ${error.message}`)
+        return
+      }
     }
-    setEventInfoItems((prev) => prev.filter((entry) => entry.id !== item.id))
+    const hiddenSet = new Set(targetIds)
+    setEventInfoItems((prev) => prev.filter((entry) => !hiddenSet.has(entry.id)))
   }
 
   async function approveAllExistingEventInfoItems() {
