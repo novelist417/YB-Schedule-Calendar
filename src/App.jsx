@@ -4917,6 +4917,13 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         @media (max-width: 700px) {
+          .calendar-view-select {
+            width: auto !important;
+            min-width: 72px !important;
+            white-space: nowrap !important;
+            flex: 0 0 auto !important;
+          }
+
           .calendar-day {
             min-width: 0 !important;
             max-width: 100% !important;
