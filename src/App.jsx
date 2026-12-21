@@ -191,7 +191,7 @@ function cleanEventInfoTitle(rawTitle, content, category) {
   }
 
   const hadQuestionForm =
-    /[?？]\s*$/.test(title) ||
+    /[?？]/.test(title) ||
     /(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
 
   if (isGenericInfoTitle(title)) {
