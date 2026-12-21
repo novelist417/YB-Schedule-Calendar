@@ -93,7 +93,10 @@ function normalizeInfoCompare(text) {
 function cleanEventInfoContent(rawContent) {
   return String(rawContent || '')
     .replace(/^(?:답변|질문|A|Q)\s*[:.]\s*/gi, '')
+    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, '')
     .replace(/\s*\+\s*/g, ' ')
+    .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
+    .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -111,6 +114,8 @@ function isNoiseEventInfoItem(rawTitle, content) {
   if (/자동\s*수집\s*후보\s*[—-]\s*내용\s*확인\s*필요/i.test(c)) return true
   if (/^전체\s*보기\s*→\s*Q$/i.test(c) || /^전체\s*보기\s*→\s*Q$/i.test(t)) return true
   if (/주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(t) || /주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(c)) return true
+  if (/즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(t) || /즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(c)) return true
+  if (/^지급품\s+/i.test(t) || /^지급품\s*[:：]/i.test(c)) return true
   return false
 }
 
@@ -465,18 +470,55 @@ function splitReadableInfoBlocks(text) {
   return blocks
 }
 
+function renderTextWithTimeAndLinks(text) {
+  const str = String(text || '')
+  const parts = str.split(/(https?:\/\/[^\s)<>]+|\b\d{1,2}:\d{2}(?:\s*[~–—-]\s*\d{1,2}:\d{2})?)/gi)
+  return parts.map((part, idx) => {
+    if (!part) return null
+    if (/^https?:\/\//i.test(part)) {
+      const cleanUrl = part.replace(/[.,;]+$/, '')
+      const trailing = part.slice(cleanUrl.length)
+      return (
+        <span key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="reference-link inline-external-link"
+          >
+            {cleanUrl} ↗
+          </a>
+          {trailing}
+        </span>
+      )
+    }
+    if (/^\d{1,2}:\d{2}(?:\s*[~–—-]\s*\d{1,2}:\d{2})?$/.test(part)) {
+      return (
+        <strong key={idx} className="event-info-time-strong">
+          {part}
+        </strong>
+      )
+    }
+    return part
+  })
+}
+
 function renderFormattedInfoLine(line) {
   const cleanLine = String(line || '').replace(/^[-·•●]\s*/, '').trim()
   const labelMatch = cleanLine.match(/^([^:：\n]{2,22})\s*[:：]\s*(.+)$/)
-  if (labelMatch && !/^https?$/i.test(labelMatch[1])) {
+  if (
+    labelMatch &&
+    !/^https?$/i.test(labelMatch[1]) &&
+    !/(?:^|\s)\d{1,2}$/.test(labelMatch[1].trim())
+  ) {
     return (
       <>
         <strong className="event-info-line-label">{labelMatch[1]}</strong>
-        <span>{renderContentWithLinks(labelMatch[2])}</span>
+        <span>{renderTextWithTimeAndLinks(labelMatch[2])}</span>
       </>
     )
   }
-  return renderContentWithLinks(cleanLine)
+  return renderTextWithTimeAndLinks(cleanLine)
 }
 
 function renderContentWithLinks(text) {
@@ -4941,29 +4983,41 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day {
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: stretch !important;
+            justify-content: flex-start !important;
             min-width: 0 !important;
             max-width: 100% !important;
             width: 100% !important;
-            min-height: 82px !important;
+            min-height: 80px !important;
             height: auto !important;
-            padding: 5px 3px 6px !important;
+            padding: 4px 1.5px 5px !important;
             box-sizing: border-box !important;
             overflow: hidden !important;
           }
 
           .calendar-day .date-number {
-            top: 4px !important;
-            left: 5px !important;
-            width: auto !important;
-            height: auto !important;
-            padding: 0 !important;
-            line-height: 1.2 !important;
-            font-size: 11.5px !important;
+            position: static !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: fit-content !important;
+            min-width: 17px !important;
+            height: 17px !important;
+            margin: 0 0 3px 3px !important;
+            padding: 0 2px !important;
+            line-height: 1 !important;
+            font-size: 11px !important;
+            text-align: center !important;
           }
 
           .calendar-day.today .date-number {
-            top: 4px !important;
-            left: 5px !important;
+            position: static !important;
+            width: 18px !important;
+            height: 18px !important;
+            margin: 0 0 3px 3px !important;
+            padding: 0 !important;
           }
 
           .calendar-day .events {
@@ -4971,7 +5025,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             display: flex !important;
             flex-direction: column !important;
             gap: 2px !important;
-            margin: 16px 0 0 !important;
+            margin: 0 !important;
             width: 100% !important;
             max-width: 100% !important;
             padding: 0 !important;
@@ -4986,7 +5040,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             left: 0 !important;
             box-sizing: border-box !important;
             width: 100% !important;
-            min-height: 15px !important;
+            min-height: 14px !important;
             height: auto !important;
             flex: 0 0 auto !important;
             min-width: 0 !important;
@@ -5016,23 +5070,26 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             overflow: hidden !important;
             word-break: keep-all !important;
             overflow-wrap: anywhere !important;
-            font-size: 9.5px !important;
-            line-height: 1.22 !important;
-            letter-spacing: -0.4px !important;
-            padding: 2px 2px 2px 4px !important;
+            font-size: 9px !important;
+            line-height: 1.15 !important;
+            letter-spacing: -0.6px !important;
+            padding: 2px 3px !important;
             text-overflow: ellipsis !important;
           }
 
           .calendar-day .event-title-row:has(.attendance-icon) .event-title {
-            padding-left: 11px !important;
-            padding-right: 2px !important;
+            padding: 2px 8px 2px 3px !important;
           }
 
           .calendar-day .attendance-icon {
-            left: 2px !important;
-            width: 7px !important;
-            height: 7px !important;
-            font-size: 5px !important;
+            left: auto !important;
+            right: 2px !important;
+            top: 2px !important;
+            transform: none !important;
+            width: 6px !important;
+            height: 6px !important;
+            font-size: 0 !important;
+            border-width: 0 !important;
           }
 
           .schedule-list-toolbar {
@@ -6556,6 +6613,12 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           margin-right: 6px;
           color: #fff;
           font-weight: 700;
+        }
+
+        .event-info-time-strong {
+          color: #fff;
+          font-weight: 800;
+          font-variant-numeric: tabular-nums;
         }
 
         .event-info-card-content {

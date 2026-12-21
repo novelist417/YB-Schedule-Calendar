@@ -153,7 +153,9 @@ function normalizeFaqTitle(title: string): string {
   for (const [pattern, replacement] of rules) {
     if (pattern.test(value)) return replacement;
   }
-  return value.replace(/[?？]\s*$/, " 안내");
+  return value
+    .replace(/(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|되나요|하나요|있나요|없나요)[?？]?\s*$/i, " 안내")
+    .replace(/[?？]\s*$/, " 안내");
 }
 
 function scheduleTitle(segment: string): string {
@@ -176,7 +178,10 @@ function makeCandidate(
 ): Candidate | null {
   const normalized = content
     .replace(/^(?:질문|답변)\s*:\s*/g, "")
+    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, "")
     .replace(/\s*\+\s*/g, " ")
+    .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, "")
+    .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, "")
     .replace(/\s+/g, " ")
     .trim();
   if (normalized.length < minLength || normalized.length > maxLength) return null;
@@ -186,7 +191,7 @@ function makeCandidate(
   if (/[?？]\s*$/.test(normalized)) return null;
   if (/^[^.!。]{3,150}[?？]$/.test(normalized)) return null;
   if (/(?:^|\s)(?:Q\.|질문\s*:).{3,150}[?？]/i.test(normalized)) return null;
-  if (/개인정보처리방침|이용약관|로그인|회원가입|저작권|무단 전재|확대 보기|코스 미리보기|주변 맛집|기념품|굿즈|MD 상품|지급품|완주메달|지역상품권|협찬|스폰서|라인업|출연진|광고|이벤트 참여|팔로우.*태그|피크닉존/i.test(normalized)) return null;
+  if (/개인정보처리방침|이용약관|로그인|회원가입|저작권|무단 전재|확대 보기|코스 미리보기|주변 맛집|기념품|굿즈|MD 상품|지급품|완주메달|지역상품권|협찬|스폰서|라인업|출연진|광고|이벤트 참여|팔로우.*태그|피크닉존|즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(normalized)) return null;
   if (/상황에 따라 변경될 수 있|주최 측 사정에 따라|자세한 내용은 추후|많은 관심과 참여|여러분의 성원|기대해 주세요|운영시간은?\s*추후\s*공지|추후\s*공지될\s*예정/i.test(normalized)) return null;
   if (/운영 시간 외.*(야간 대기|줄서기|고성방가)|운영시간 전에는 관계자 외.*접근을 자제/i.test(normalized)) return null;
 
