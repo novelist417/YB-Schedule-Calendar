@@ -5,19 +5,18 @@ import { Lunar } from 'lunar-javascript'
 
 const TYPE_COLORS = {
   '콘서트/팬미팅': '#E28C29',
-  페스티벌: '#D9468F',
   대학축제: '#229B2F',
   '축제/행사': '#7C5CFF',
   방송: '#2673C8',
   음원발매: '#00B4D8',
   예매일정: '#E03E36',
   기념일: '#E5C700',
+  페스티벌: '#7C5CFF',
   '지역축제/행사': '#7C5CFF',
 }
 
 const TYPE_OPTIONS = [
   '콘서트/팬미팅',
-  '페스티벌',
   '대학축제',
   '축제/행사',
   '방송',
@@ -30,7 +29,7 @@ const NON_PERFORMANCE_TYPES = ['기념일', '예매일정', '음원발매']
 
 function normalizeScheduleType(type) {
   const value = String(type || '').trim()
-  if (value === '지역축제/행사') return '축제/행사'
+  if (value === '지역축제/행사' || value === '페스티벌') return '축제/행사'
   return value || '축제/행사'
 }
 
@@ -309,6 +308,21 @@ function getTopicMergeSpec(item) {
   const title = String(item?.displayTitle || item?.title || '').trim()
   const cat = String(item?.category || '').trim()
 
+  if (tabGroup === 'booking') {
+    if (/(예매\s*오픈|접수\s*일정|사전\s*예약)/.test(title)) {
+      return { key: 'booking:예매오픈', category: '예매', title: '예매 오픈·접수 일정' }
+    }
+    if (/(예매처|예매\s*링크)/.test(title)) {
+      return { key: 'booking:예매처', category: '예매', title: '예매처 및 예매 링크' }
+    }
+    if (/(티켓\s*가격|권종)/.test(title)) {
+      return { key: 'booking:가격', category: '예매', title: '티켓 가격·권종 안내' }
+    }
+    if (/(티켓\s*양도|대리\s*수령)/.test(title)) {
+      return { key: 'booking:양도', category: '예매', title: '티켓 양도·대리 수령 제한' }
+    }
+  }
+
   if (tabGroup === 'transport') {
     if (/(셔틀|순환버스)/.test(title) && !/장소·교통/.test(title)) {
       return { key: 'transport:셔틀', category: '셔틀', title: '셔틀버스 운행·탑승 안내' }
@@ -428,7 +442,8 @@ function splitReadableInfoBlocks(text) {
   for (const line of rawLines) {
     const preSplit = line
       .replace(/\s+(?=[※▶•●])/g, '\n')
-      .replace(/\s+(?=(?:\d{1,2}\.\s|[가-힣A-Za-z0-9/()]+(?:\s[가-힣A-Za-z0-9/()]+){0,2}\s*→\s*))/g, '\n')
+      .replace(/(?<=[.!?。)\d])\s+(?=\d{1,2}\.\s)/g, '\n')
+      .replace(/(?<=[.!?。)])\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)\s*:)/g, '\n')
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean)
@@ -3716,16 +3731,17 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
   }
 
   function getWeekTitle(date) {
-    // 일요일부터 토요일까지를 한 주로 보고, 주의 시작일(일요일)이 속한 달을 기준으로 주차를 계산
-    // 따라서 월초의 첫 번째 일요일 이전 날짜는 이전 달의 마지막 주차로 표시됨
+    // 일요일~토요일 한 주에서 과반수(4일 이상)가 속한 달(수요일 기준)로 주차를 계산
+    // 예: 1월 31일(일)~2월 6일(토)은 수요일(2월 3일) 기준 '2월 1주'로 표기됨
     const weekStart = new Date(date.getFullYear(), date.getMonth(), date.getDate())
     weekStart.setDate(weekStart.getDate() - weekStart.getDay())
+    const midWeek = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 3)
 
-    const weekMonthStart = new Date(weekStart.getFullYear(), weekStart.getMonth(), 1)
-    const firstSundayDay = 1 + ((7 - weekMonthStart.getDay()) % 7)
-    const weekNumber = Math.floor((weekStart.getDate() - firstSundayDay) / 7) + 1
+    const monthStart = new Date(midWeek.getFullYear(), midWeek.getMonth(), 1)
+    const firstWednesdayDay = 1 + ((3 - monthStart.getDay() + 7) % 7)
+    const weekNumber = Math.floor((midWeek.getDate() - firstWednesdayDay) / 7) + 1
 
-    return `${weekStart.getMonth() + 1}월 ${weekNumber}주`
+    return `${midWeek.getMonth() + 1}월 ${weekNumber}주`
   }
 
   function moveCalendar(
@@ -4936,14 +4952,18 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day .date-number {
-            top: 5px !important;
-            left: 6px !important;
-            font-size: 12px !important;
+            top: 4px !important;
+            left: 5px !important;
+            width: auto !important;
+            height: auto !important;
+            padding: 0 !important;
+            line-height: 1.2 !important;
+            font-size: 11.5px !important;
           }
 
           .calendar-day.today .date-number {
-            top: 5px !important;
-            left: 6px !important;
+            top: 4px !important;
+            left: 5px !important;
           }
 
           .calendar-day .events {
@@ -4951,7 +4971,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             display: flex !important;
             flex-direction: column !important;
             gap: 2px !important;
-            margin: 22px 0 0 !important;
+            margin: 16px 0 0 !important;
             width: 100% !important;
             max-width: 100% !important;
             padding: 0 !important;
@@ -5802,16 +5822,32 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             font-size: 10px;
           }
 
+          .timetable-scroll {
+            overflow-x: auto !important;
+            overflow-y: auto !important;
+            -webkit-overflow-scrolling: touch;
+          }
+
+          .timetable,
+          .timetable-body {
+            min-width: 636px !important;
+            width: 636px !important;
+            max-width: none !important;
+          }
+
           .timetable-header,
           .timetable-row {
-            grid-template-columns: 58px repeat(7, minmax(0, 1fr)) !important;
+            grid-template-columns: 48px repeat(7, minmax(84px, 1fr)) !important;
+            min-width: 636px !important;
+            width: 636px !important;
           }
 
           .timetable-events-layer {
             left: 0 !important;
-            right: 0 !important;
-            width: 100% !important;
-            grid-template-columns: 58px repeat(7, minmax(0, 1fr)) !important;
+            right: auto !important;
+            width: 636px !important;
+            min-width: 636px !important;
+            grid-template-columns: 48px repeat(7, minmax(84px, 1fr)) !important;
           }
 
           .timetable-row {
@@ -5820,19 +5856,23 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .timetable-event {
-            left: 2px;
-            right: 2px;
-            padding: 4px 4px 4px 6px;
-            border-left-width: 2px;
-            border-radius: 5px;
+            left: 2px !important;
+            right: 2px !important;
+            padding: 4px 5px 4px 7px !important;
+            border-left-width: 3px !important;
+            border-radius: 6px !important;
           }
 
           .timetable-event-time {
-            font-size: 9px;
+            font-size: 9.5px !important;
           }
 
           .timetable-event-title {
-            font-size: 10px;
+            font-size: 11px !important;
+            line-height: 1.25 !important;
+            white-space: normal !important;
+            word-break: keep-all !important;
+            overflow-wrap: anywhere !important;
           }
 
         }
@@ -7558,11 +7598,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 }}>
                   <strong>요청사항</strong>
                   <span>{session ? '일정 추가·수정 등의 요청을 남깁니다.' : '로그인 후 요청사항을 남길 수 있습니다.'}</span>
-                </button>
-
-                <button type="button" className="info-menu-card" onClick={() => { setFocusedArchiveScheduleId(null); setPage('archive') }}>
-                  <strong>내 리캡 · 셋리스트 아카이브</strong>
-                  <span>내가 다녀온 공연 횟수, 멤버별 만남 기록, 공연 셋리스트를 모아봅니다.</span>
                 </button>
 
                 <button type="button" className="info-menu-card" onClick={() => setInfoSection('guide')}>
