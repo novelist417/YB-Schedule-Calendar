@@ -70,7 +70,9 @@ function parseSetlistLines(setlistText) {
 }
 
 const DETAIL_TAB_CONFIG = [
-  { key: 'basic', label: '기본 정보', categories: ['예매'], hint: '일시·장소, 행사 운영시간 및 예매 핵심 안내' },
+  { key: 'basic', label: '기본 정보', categories: [], hint: '' },
+  { key: 'schedule', label: '행사 일정', categories: ['기타'], hint: '행사 전체 일정·운영시간 안내' },
+  { key: 'booking', label: '예매 정보', categories: ['예매'], hint: '예매처·예매 오픈·가격·확인 안내' },
   { key: 'transport', label: '교통·주차', categories: ['주차', '교통', '셔틀'], hint: '주차장, 대중교통, 셔틀버스 안내' },
   { key: 'entry', label: '입장·유의사항', categories: ['입장', '취소/변경'], hint: '티켓부스·입장 기준, 반입물품, 취소·환불 안내' },
   { key: 'etc', label: 'FAQ·기타', categories: ['기타'], hint: '물품보관·현장 시설 및 기타 안내' },
@@ -289,10 +291,10 @@ function isCoreScheduleInfoItem(item) {
 
 function getEventInfoTabGroup(item) {
   const cat = String(item?.category || '').trim()
-  if (cat === '예매') return 'basic'
+  if (cat === '예매') return 'booking'
   if (cat === '주차' || cat === '교통' || cat === '셔틀') return 'transport'
   if (cat === '입장' || cat === '취소/변경') return 'entry'
-  if (isCoreScheduleInfoItem(item)) return 'basicSchedule'
+  if (isCoreScheduleInfoItem(item)) return 'schedule'
   return 'etc'
 }
 
@@ -406,6 +408,54 @@ function prepareEventInfoItems(rawItems) {
     ...entry,
     content: mergeEventInfoContents(entry._contents),
   }))
+}
+
+function splitReadableInfoBlocks(text) {
+  const normalized = String(text || '').replace(/\r\n/g, '\n').trim()
+  if (!normalized) return []
+  const rawLines = normalized
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const blocks = []
+  for (const line of rawLines) {
+    const preSplit = line
+      .replace(/\s+(?=[※▶•●])/g, '\n')
+      .replace(/\s+(?=(?:\d{1,2}\.\s|[가-힣A-Za-z0-9/()]+(?:\s[가-힣A-Za-z0-9/()]+){0,2}\s*→\s*))/g, '\n')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    for (const chunk of preSplit) {
+      if (chunk.length > 110) {
+        const sentences = chunk
+          .split(/(?<=[.!?。])\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (sentences.length >= 2) {
+          blocks.push(...sentences)
+          continue
+        }
+      }
+      blocks.push(chunk)
+    }
+  }
+  return blocks
+}
+
+function renderFormattedInfoLine(line) {
+  const cleanLine = String(line || '').replace(/^[-·•●]\s*/, '').trim()
+  const labelMatch = cleanLine.match(/^([^:：\n]{2,22})\s*[:：]\s*(.+)$/)
+  if (labelMatch && !/^https?$/i.test(labelMatch[1])) {
+    return (
+      <>
+        <strong className="event-info-line-label">{labelMatch[1]}</strong>
+        <span>{renderContentWithLinks(labelMatch[2])}</span>
+      </>
+    )
+  }
+  return renderContentWithLinks(cleanLine)
 }
 
 function renderContentWithLinks(text) {
@@ -972,18 +1022,15 @@ function App() {
 
   const groupedEventInfo = useMemo(() => {
     const groups = {
-      basicSchedule: [],
-      basic: [],
+      schedule: [],
+      booking: [],
       transport: [],
       entry: [],
       etc: [],
     }
     preparedEventInfoItems.forEach((item) => {
-      const cat = String(item?.category || '').trim()
-      if (cat === '예매') groups.basic.push(item)
-      else if (cat === '주차' || cat === '교통' || cat === '셔틀') groups.transport.push(item)
-      else if (cat === '입장' || cat === '취소/변경') groups.entry.push(item)
-      else if (isCoreScheduleInfoItem(item)) groups.basicSchedule.push(item)
+      const groupKey = getEventInfoTabGroup(item)
+      if (groups[groupKey]) groups[groupKey].push(item)
       else groups.etc.push(item)
     })
     return groups
@@ -1202,34 +1249,48 @@ function App() {
                     </span>
                   </button>
 
-                  {expanded && (
-                    <div className="event-info-card-body">
-                      <p className="event-info-card-content">{renderContentWithLinks(item.content)}</p>
-                      {(item.source_url || isAdmin) && (
-                        <div className="event-info-card-footer">
-                          {item.source_url ? (
-                            <a
-                              href={item.source_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="reference-link event-info-source-link"
+                  {expanded && (() => {
+                    const blocks = splitReadableInfoBlocks(item.content)
+                    const useBullets = blocks.length >= 2
+                    return (
+                      <div className="event-info-card-body">
+                        <div className="event-info-block-list">
+                          {blocks.map((block, bIdx) => (
+                            <div
+                              key={bIdx}
+                              className={useBullets ? 'event-info-block-item has-bullet' : 'event-info-block-item'}
                             >
-                              출처 확인
-                            </a>
-                          ) : <span />}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              className="event-info-hide-button"
-                              onClick={() => hideEventInfoItemFromDetail(item)}
-                            >
-                              이 항목 숨기기
-                            </button>
-                          )}
+                              {useBullets && <span className="event-info-block-dot" aria-hidden="true">•</span>}
+                              <div className="event-info-block-text">{renderFormattedInfoLine(block)}</div>
+                            </div>
+                          ))}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {(item.source_url || isAdmin) && (
+                          <div className="event-info-card-footer">
+                            {item.source_url ? (
+                              <a
+                                href={item.source_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="reference-link event-info-source-link"
+                              >
+                                출처 확인 ↗
+                              </a>
+                            ) : <span />}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="event-info-hide-button"
+                                onClick={() => hideEventInfoItemFromDetail(item)}
+                              >
+                                이 항목 숨기기
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </article>
               )
             })}
@@ -6320,9 +6381,57 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         .event-info-card-body {
-          padding: 10px 12px 12px;
+          padding: 11px 12px 12px;
           border-top: 1px solid #222;
           min-width: 0;
+        }
+
+        .event-info-block-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-block-item {
+          display: flex;
+          align-items: flex-start;
+          gap: 7px;
+          min-width: 0;
+        }
+
+        .event-info-block-item.has-bullet {
+          padding-bottom: 6px;
+          border-bottom: 1px solid #1b1b1b;
+        }
+
+        .event-info-block-item.has-bullet:last-child {
+          padding-bottom: 0;
+          border-bottom: 0;
+        }
+
+        .event-info-block-dot {
+          flex: 0 0 auto;
+          color: #a9515e;
+          font-size: 13px;
+          line-height: 1.65;
+        }
+
+        .event-info-block-text {
+          min-width: 0;
+          flex: 1 1 auto;
+          font-size: 13px;
+          line-height: 1.68;
+          color: #dedede;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-line-label {
+          display: inline-block;
+          margin-right: 6px;
+          color: #fff;
+          font-weight: 700;
         }
 
         .event-info-card-content {
@@ -9477,24 +9586,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         )}
                       </div>
 
-                      {eventInfoLoading ? (
-                        <p className="event-info-loading">안내 정보를 불러오는 중…</p>
-                      ) : (
-                        <>
-                          {renderEventInfoPanel(groupedEventInfo.basicSchedule, {
-                            key: 'basicSchedule',
-                            label: '행사 일정·운영 시간',
-                            categories: ['기타'],
-                          }, {
-                            headingTitle: '행사 일정·운영 시간',
-                            compactThreshold: 2,
-                          })}
-
-                          {renderEventInfoPanel(groupedEventInfo.basic, DETAIL_TAB_CONFIG[0], {
-                            headingTitle: '예매 안내',
-                            compactThreshold: 2,
-                          })}
-                        </>
+                      {eventInfoLoading && (
+                        <p className="event-info-loading">상세 안내 탭을 불러오는 중…</p>
                       )}
 
                       {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
