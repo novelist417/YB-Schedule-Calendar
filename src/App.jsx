@@ -4982,16 +4982,23 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day .event-title {
-            font-size: 10px !important;
-            line-height: 1.2 !important;
-            letter-spacing: -0.5px !important;
+            display: -webkit-box !important;
+            -webkit-line-clamp: 2 !important;
+            -webkit-box-orient: vertical !important;
+            white-space: normal !important;
+            overflow: hidden !important;
+            word-break: keep-all !important;
+            overflow-wrap: anywhere !important;
+            font-size: 9.5px !important;
+            line-height: 1.22 !important;
+            letter-spacing: -0.4px !important;
             padding: 2px 2px 2px 4px !important;
-            text-overflow: clip !important;
+            text-overflow: ellipsis !important;
           }
 
           .calendar-day .event-title-row:has(.attendance-icon) .event-title {
             padding-left: 11px !important;
-            padding-right: 1px !important;
+            padding-right: 2px !important;
           }
 
           .calendar-day .attendance-icon {
