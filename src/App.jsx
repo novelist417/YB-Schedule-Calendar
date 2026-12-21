@@ -961,9 +961,9 @@ function App() {
 
   function renderEventInfoPanel(items, tabConfig, options = {}) {
     if (!items.length) return null
-    const { headingTitle = '', showTabHint = false } = options
+    const { headingTitle = '', showTabHint = false, compactThreshold = 4 } = options
     const totalCount = items.length
-    const useAccordion = totalCount >= 4
+    const useAccordion = totalCount >= compactThreshold
     const showSearch = totalCount >= 6
 
     const categoryCounts = items.reduce((acc, item) => {
@@ -6431,49 +6431,81 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         /* =========================================================
            YB 무대·멤버 / 셋리스트 링크 / 아카이브·리캡
            ========================================================= */
-        .yb-stage-card {
-          margin-top: 14px;
-          padding: 12px 13px;
-          border: 1px solid #4a2027;
-          border-radius: 11px;
-          background: linear-gradient(180deg, rgba(123, 32, 45, 0.16) 0%, rgba(16, 16, 16, 0.96) 100%);
+        .yb-stage-highlight {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 9px;
+          border: 1px solid #6b2430;
+          border-radius: 6px;
+          background: rgba(123, 32, 45, 0.25);
+          color: #ffd7dd;
+          font-size: 12.5px;
+          font-weight: 750;
+        }
+
+        .detail-meta-card {
+          border: 1px solid #262626;
+          border-radius: 12px;
+          background: #101010;
+          padding: 11px 13px;
           display: flex;
           flex-direction: column;
-          gap: 8px;
         }
 
-        .yb-stage-card-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-        }
-
-        .yb-stage-card-head strong {
-          font-size: 12px;
-          color: #f3bcc4;
-          letter-spacing: -0.2px;
-        }
-
-        .yb-stage-row {
-          display: flex;
+        .detail-meta-row {
+          display: grid;
+          grid-template-columns: 64px minmax(0, 1fr);
+          gap: 10px;
           align-items: baseline;
-          gap: 12px;
+          padding: 7px 0;
+          border-bottom: 1px solid #1d1d1d;
           font-size: 13px;
-          line-height: 1.45;
+          line-height: 1.5;
         }
 
-        .yb-stage-row strong {
-          flex: 0 0 74px;
-          color: #a8999c;
+        .detail-meta-row:first-child {
+          padding-top: 0;
+        }
+
+        .detail-meta-row:last-child {
+          padding-bottom: 0;
+          border-bottom: 0;
+        }
+
+        .detail-meta-label {
+          color: #8b8b8b;
           font-size: 12px;
+          font-weight: 700;
+          white-space: nowrap;
         }
 
-        .yb-stage-row span {
-          color: #fff;
-          font-weight: 700;
+        .detail-meta-value {
+          min-width: 0;
+          color: #eee;
           overflow-wrap: anywhere;
           word-break: break-word;
+        }
+
+        .detail-meta-value p {
+          margin: 0;
+          color: #dcdcdc;
+          font-size: 13px;
+          line-height: 1.55;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        @media (max-width: 430px) {
+          .detail-meta-card {
+            padding: 10px 11px;
+          }
+
+          .detail-meta-row {
+            grid-template-columns: 56px minmax(0, 1fr);
+            gap: 8px;
+            font-size: 12.5px;
+          }
         }
 
         .yb-member-pills {
@@ -9159,13 +9191,20 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </button>
                 )}
 
-                <h2>
-                  {selectedSchedule
-                    ? selectedSchedule.title
-                    : formatDateText(
-                        selectedDate
-                      )}
-                </h2>
+                {selectedSchedule ? (
+                  <span
+                    className="detail-type"
+                    style={{
+                      marginBottom: 0,
+                      backgroundColor:
+                        TYPE_COLORS[selectedSchedule.schedule_type] || '#999',
+                    }}
+                  >
+                    {selectedSchedule.schedule_type}
+                  </span>
+                ) : (
+                  <h2>{formatDateText(selectedDate)}</h2>
+                )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -9263,23 +9302,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     selectedSchedule.id
                   }
                 >
-                  <div
-                    className="detail-type"
-                    style={{
-                      backgroundColor:
-                        TYPE_COLORS[
-                          selectedSchedule
-                            .schedule_type
-                        ] ||
-                        '#999',
-                    }}
-                  >
-                    {
-                      selectedSchedule.schedule_type
-                    }
-                  </div>
-
-                  <h3>
+                  <h3 style={{ marginBottom: visibleDetailTabs.length > 1 ? 0 : 14 }}>
                     {selectedSchedule.title}
                   </h3>
 
@@ -9309,130 +9332,88 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
                   {activeDetailTab === 'basic' ? (
                     <div className="detail-tab-panel detail-tab-panel-basic" role="tabpanel">
-                      <div className="detail-row">
-                        <strong>
-                          일시
-                        </strong>
-
-                        <span>
-                          {formatScheduleDateTime(
-                            selectedSchedule
-                          )}
-                        </span>
-                      </div>
-
-                      {selectedSchedule.place && (
-                        <div className="detail-row">
-                          <strong>
-                            장소
-                          </strong>
-
-                          {selectedSchedule.address ? (
-                            <a
-                              className="place-link"
-                              href={getAddressHref(
-                                selectedSchedule.address
-                              )}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {selectedSchedule.place}
-                            </a>
-                          ) : (
-                            <span className="place-text">
-                              {selectedSchedule.place}
-                            </span>
-                          )}
+                      <div className="detail-meta-card">
+                        <div className="detail-meta-row">
+                          <strong className="detail-meta-label">일시</strong>
+                          <span className="detail-meta-value">
+                            {formatScheduleDateTime(selectedSchedule)}
+                          </span>
                         </div>
-                      )}
 
-                      {(selectedSchedule.stage_time ||
-                        selectedSchedule.rehearsal_time ||
-                        (Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0)) && (
-                        <div className="yb-stage-card">
-                          <div className="yb-stage-card-head">
-                            <strong>YB 무대 · 참가 멤버</strong>
+                        {selectedSchedule.place && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">장소</strong>
+                            <span className="detail-meta-value">
+                              {selectedSchedule.address ? (
+                                <a
+                                  className="place-link"
+                                  href={getAddressHref(selectedSchedule.address)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {selectedSchedule.place} ↗
+                                </a>
+                              ) : (
+                                <span className="place-text">{selectedSchedule.place}</span>
+                              )}
+                            </span>
                           </div>
-                          {selectedSchedule.stage_time && (
-                            <div className="yb-stage-row">
-                              <strong>YB 무대 시간</strong>
-                              <span>{selectedSchedule.stage_time}</span>
-                            </div>
-                          )}
-                          {selectedSchedule.rehearsal_time && (
-                            <div className="yb-stage-row">
-                              <strong>리허설 시간</strong>
-                              <span>{selectedSchedule.rehearsal_time}</span>
-                            </div>
-                          )}
-                          {Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0 && (
-                            <div className="yb-stage-row">
-                              <strong>참가 멤버</strong>
+                        )}
+
+                        {selectedSchedule.stage_time && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">YB 무대</strong>
+                            <span className="detail-meta-value">
+                              <span className="yb-stage-highlight">{selectedSchedule.stage_time}</span>
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedSchedule.rehearsal_time && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">리허설</strong>
+                            <span className="detail-meta-value">{selectedSchedule.rehearsal_time}</span>
+                          </div>
+                        )}
+
+                        {Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0 && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">참가 멤버</strong>
+                            <div className="detail-meta-value">
                               <div className="yb-member-pills">
                                 {selectedSchedule.members.map((member) => (
                                   <span className="yb-member-pill" key={member}>{member}</span>
                                 ))}
                               </div>
                             </div>
-                          )}
-                        </div>
-                      )}
-
-                      {String(selectedSchedule.setlist || '').trim() && (
-                        <button
-                          type="button"
-                          className="setlist-jump-card"
-                          onClick={() => {
-                            const targetId = selectedSchedule.id
-                            closeScheduleOverlay()
-                            setFocusedArchiveScheduleId(targetId)
-                            setArchiveTab('setlist')
-                            setArchiveYear('all')
-                            setArchiveSearch('')
-                            setPage('archive')
-                          }}
-                        >
-                          <div>
-                            <strong>셋리스트 아카이브</strong>
-                            <span>총 {parseSetlistLines(selectedSchedule.setlist).length}곡이 기록되어 있어요</span>
                           </div>
-                          <span className="setlist-jump-arrow">아카이브에서 보기 →</span>
-                        </button>
-                      )}
+                        )}
 
-                      {selectedSchedule.details && (
-                        <div className="detail-section">
-                          <strong>
-                            참고 사항
-                          </strong>
+                        {selectedSchedule.related_link && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">참고 링크</strong>
+                            <span className="detail-meta-value">
+                              <a
+                                className="reference-link"
+                                href={selectedSchedule.related_link}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {selectedSchedule.related_link_text || '링크 열기'} ↗
+                              </a>
+                            </span>
+                          </div>
+                        )}
 
-                          <p>
-                            {
-                              selectedSchedule.details
-                            }
-                          </p>
-                        </div>
-                      )}
-
-                      {selectedSchedule.related_link && (
-                        <div className="detail-section">
-                          <strong>
-                            참고 링크
-                          </strong>
-
-                          <a
-                            className="reference-link"
-                            href={
-                              selectedSchedule.related_link
-                            }
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {selectedSchedule.related_link_text ||
-                              '링크 열기'}
-                          </a>
-                        </div>
-                      )}
+                        {selectedSchedule.details && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">참고 사항</strong>
+                            <div className="detail-meta-value">
+                              <p>{selectedSchedule.details}</p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
 
                       {eventInfoLoading ? (
                         <p className="event-info-loading">안내 정보를 불러오는 중…</p>
@@ -9444,32 +9425,13 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                             categories: ['기타'],
                           }, {
                             headingTitle: '행사 일정·운영 시간',
+                            compactThreshold: 2,
                           })}
 
                           {renderEventInfoPanel(groupedEventInfo.basic, DETAIL_TAB_CONFIG[0], {
                             headingTitle: '예매 안내',
+                            compactThreshold: 2,
                           })}
-
-                          {visibleDetailTabs.length > 1 && (
-                            <div className="detail-quick-guide">
-                              <strong className="detail-quick-guide-title">상세 안내 바로가기</strong>
-                              <div className="detail-quick-guide-links">
-                                {visibleDetailTabs
-                                  .filter((tab) => tab.key !== 'basic')
-                                  .map((tab) => (
-                                    <button
-                                      type="button"
-                                      key={tab.key}
-                                      className="detail-quick-guide-chip"
-                                      onClick={() => handleDetailTabChange(tab.key)}
-                                    >
-                                      <strong>{tab.label}</strong>
-                                      <span>{tab.categories.join('·')} {(groupedEventInfo[tab.key] || []).length}건 →</span>
-                                    </button>
-                                  ))}
-                              </div>
-                            </div>
-                          )}
                         </>
                       )}
 
