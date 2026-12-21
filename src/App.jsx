@@ -443,7 +443,7 @@ function splitReadableInfoBlocks(text) {
     const preSplit = line
       .replace(/\s+(?=[※▶•●])/g, '\n')
       .replace(/(?<=[.!?。)\d])\s+(?=\d{1,2}\.\s)/g, '\n')
-      .replace(/(?<=[.!?。)])\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)\s*:)/g, '\n')
+      .replace(/(?<=[.!?。)]|출발|도착)\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)\s*:)/g, '\n')
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean)
