@@ -1796,8 +1796,13 @@ function App() {
       }
 
       const invokeBody = singleScheduleId ? { schedule_id: singleScheduleId } : {}
+      const { data: sessionData } = await supabase.auth.getSession()
+      const accessToken = sessionData?.session?.access_token || session?.access_token || ''
       const { data, error } = await supabase.functions.invoke('collect-event-info', {
         body: invokeBody,
+        headers: accessToken
+          ? { Authorization: `Bearer ${accessToken}`, 'x-user-token': accessToken }
+          : undefined,
       })
 
       if (error) {

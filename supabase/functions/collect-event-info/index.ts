@@ -39,7 +39,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-collector-secret",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-collector-secret, x-user-token",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -1745,26 +1745,34 @@ Deno.serve(async (req: Request) => {
     COLLECT_EVENT_INFO_SECRET &&
       req.headers.get("x-collector-secret") === COLLECT_EVENT_INFO_SECRET,
   );
+  let authDebug = "";
   if (!authorized) {
+    const userTokenHeader = (req.headers.get("x-user-token") ?? "").trim();
     const authHeader = req.headers.get("authorization") ?? "";
-    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-    if (token) {
-      const { data: userData } = await supabase.auth.getUser(token);
+    const token = userTokenHeader || authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      authDebug = "토큰 없음";
+    } else {
+      const { data: userData, error: userError } = await supabase.auth.getUser(token);
       const userId = userData?.user?.id;
-      if (userId) {
-        const { data: profileData } = await supabase
+      if (!userId) {
+        authDebug = `사용자 확인 실패(${userError?.message ?? "no user"})`;
+      } else {
+        const { data: profileData, error: profileError } = await supabase
           .from("profiles")
           .select("role")
           .eq("id", userId)
           .maybeSingle();
         if (profileData?.role === "admin") {
           authorized = true;
+        } else {
+          authDebug = `관리자 권한 없음(role=${profileData?.role ?? "null"}, err=${profileError?.message ?? "none"})`;
         }
       }
     }
   }
   if (!authorized) {
-    return json({ error: "인증에 실패했습니다." }, 401);
+    return json({ error: `인증에 실패했습니다.${authDebug ? ` [${authDebug}]` : ""}` }, 401);
   }
 
   let requestBody: Record<string, unknown> = {};
