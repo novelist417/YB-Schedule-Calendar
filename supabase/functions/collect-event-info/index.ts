@@ -1753,7 +1753,7 @@ Deno.serve(async (req: Request) => {
   let semanticDuplicatesMerged = 0;
   const semanticDuplicateMerges: Array<{ source_name: string; schedule_id: string; kept_title: string; removed_title: string; reason: string }> = [];
   const sourceStageDiagnostics: Array<Record<string, unknown>> = [];
-  const previewOnly = true;
+  const previewOnly = false;
   const sourceDiagnostics: Array<{
     source_name: string;
     page_url: string;
