@@ -2476,6 +2476,13 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         place:
           candidate.place.trim() || null,
         address: null,
+        members:
+          candidate.schedule_type !== '기념일' &&
+          candidate.schedule_type !== '예매일정' &&
+          Array.isArray(candidate.members) &&
+          candidate.members.length
+            ? candidate.members
+            : null,
         details:
           candidate.details.trim() || null,
         related_link:
@@ -10777,6 +10784,69 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                 }
                               />
                             </label>
+
+                            {candidate.schedule_type !== '기념일' &&
+                              candidate.schedule_type !== '예매일정' && (
+                                <div className="auto-import-field full form-member-field">
+                                  <div className="form-member-head">
+                                    <span>참가 멤버</span>
+                                    <button
+                                      type="button"
+                                      className="form-member-all-btn"
+                                      onClick={() => {
+                                        const current = Array.isArray(candidate.members)
+                                          ? candidate.members
+                                          : []
+                                        updateAutoImportCandidate(
+                                          candidate.id,
+                                          'members',
+                                          current.length === YB_MEMBERS.length
+                                            ? []
+                                            : [...YB_MEMBERS]
+                                        )
+                                      }}
+                                    >
+                                      {Array.isArray(candidate.members) &&
+                                      candidate.members.length === YB_MEMBERS.length
+                                        ? '전체 해제'
+                                        : '완전체 선택'}
+                                    </button>
+                                  </div>
+                                  <div className="form-member-chips">
+                                    {YB_MEMBERS.map((member) => {
+                                      const selectedMember =
+                                        Array.isArray(candidate.members) &&
+                                        candidate.members.includes(member)
+                                      return (
+                                        <button
+                                          type="button"
+                                          key={member}
+                                          className={
+                                            selectedMember
+                                              ? 'form-member-chip active'
+                                              : 'form-member-chip'
+                                          }
+                                          onClick={() => {
+                                            const current = Array.isArray(candidate.members)
+                                              ? candidate.members
+                                              : []
+                                            const next = current.includes(member)
+                                              ? current.filter((m) => m !== member)
+                                              : [...current, member]
+                                            updateAutoImportCandidate(
+                                              candidate.id,
+                                              'members',
+                                              next
+                                            )
+                                          }}
+                                        >
+                                          {member}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              )}
 
                             <label className="auto-import-field full">
                               <span>
