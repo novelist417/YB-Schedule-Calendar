@@ -140,7 +140,15 @@ function cleanEventInfoContent(rawContent) {
     .replace(/([가-힣a-zA-Z0-9)])\.([가-힣])/g, '$1. $2')
     .replace(/(성인\s*\([^)]+\))(\d)/g, '$1: $2')
     .replace(/(?<=[원\d).!?])\s+(?=(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩)(?:\s*\([^)]+\))?\s*(?:[:：]|\d[\d,]*\s*원)|무료입장\s*대상자)/g, '\n')
-    .replace(/\s+(?=(?:무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|문산역\s*배차|운정중앙역\s*배차|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?:\s|\(|$))/g, '\n')
+    .replace(/\s+(?=(?:무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|문산역\s*배차|운정중앙역\s*배차|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?:\s|[:：(]|$))/g, '\n')
+    .replace(/(^|\n|\s)(무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?!\s*[:：])\s+/g, '$1$2: ')
+    .replace(/(^|\n)(유료\s*주차장\s*[:：]\s*[^\n]*?\))\s+(?=입차\s*기준)/g, '$1$2\n')
+    .replace(/\s+(?=장애인·국가유공자\s*100%\s*감면)/g, '\n')
+    .replace(/\s+(?=(?:교통\s*혼잡으로\s*인한|주차\s*공간\s*부족이\s*예상됩니다|현장\s*상황\s*및\s*행사\s*일정에\s*따라|행사\s*기간\s*동안\s*행사장\s*주변\s*도로의\s*불법주정차|모든\s*정류장에는\s*안내\s*배너가|반입\s*가능\s*여부는\s*현장\s*상황|장시간\s*야외\s*환경에서\s*발생할\s*수\s*있는))/g, '\n')
+    .replace(/\s+(?=(?:문산역\s*→\s*임진강역|임진강역\s*→\s*문산역|운정중앙역\s*\(GTX-A\)\s*—?\s*\d+번\s*출구))/g, '\n')
+    .replace(/(^|\s)(?<!등\s)(위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료)(?!\s*[:：])\s+/g, '\n$2: ')
+    .replace(/(^|\s)기타\s+(각종\s*조리)/g, '\n기타 금지 물품: $1$2')
+    .replace(/\s+(?=(?:휴대폰을\s*제외한\s*모든\s*촬영\s*장비|주류\s*및\s*유색\s*음료를\s*포함한|배달·포장\s*음식\s*등|처방\s*여부를\s*확인할\s*수\s*없는|공\s*종류\s*\(|드론\s*및\s*원격|대형\s*현수막|확성기,\s*휴대용|시가,\s*파이프담배|아이스박스))/g, '\n')
     .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
     .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
     .replace(/[ \t]+\n/g, '\n')
@@ -435,25 +443,90 @@ function getTopicMergeSpec(item) {
   }
 }
 
+function getInfoTokenSet(text) {
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .map((t) => t.replace(/(?:은|는|이|가|을|를|에|에서|의|로|으로|와|과|도|만)$/, ''))
+      .filter((t) => t.length >= 2)
+  )
+}
+
+function isNearDuplicateInfoLine(a, b) {
+  const rawA = String(a || '').trim()
+  const rawB = String(b || '').trim()
+  const keyA = normalizeInfoCompare(rawA)
+  const keyB = normalizeInfoCompare(rawB)
+  if (!keyA || !keyB) return false
+  if (keyA === keyB) return true
+
+  // Do not merge lines with different route directions (e.g. 문산역 -> 행사장 vs 행사장 -> 문산역)
+  const routeA = rawA.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/)
+  const routeB = rawB.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/)
+  if (routeA && routeB && (routeA[1] !== routeB[1] || routeA[2] !== routeB[2])) {
+    return false
+  }
+
+  const shorter = keyA.length <= keyB.length ? keyA : keyB
+  const longer = keyA.length > keyB.length ? keyA : keyB
+  if (shorter.length >= 16 && longer.includes(shorter)) return true
+  if (shorter.length >= 26 && keyA.slice(0, 24) === keyB.slice(0, 24)) return true
+
+  const tokensA = getInfoTokenSet(rawA)
+  const tokensB = getInfoTokenSet(rawB)
+  const smallTokens = tokensA.size <= tokensB.size ? tokensA : tokensB
+  const largeTokens = tokensA.size > tokensB.size ? tokensA : tokensB
+  if (smallTokens.size >= 4) {
+    let overlap = 0
+    for (const token of smallTokens) {
+      if (largeTokens.has(token)) overlap += 1
+    }
+    if (overlap / smallTokens.size >= 0.62) return true
+  }
+  return false
+}
+
+function getInfoLinePriority(line) {
+  const text = String(line || '').trim()
+  if (!text) return 2
+  const isSecondary =
+    /(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너)/.test(text)
+  if (isSecondary) return 2
+
+  const isPrimary =
+    /^(?:운행\s*기간|운영\s*시간|운영\s*일정|입차\s*기준|예매\s*오픈|접수\s*일정|예매처|티켓\s*가격|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|장애인·국가유공자|셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|성인|초등학생|중고등학생|무료입장|지정석|단,\s*휠체어|반입\s*가능|좌식\s*의자|재사용\s*용기|다회용기|휠체어|순환하는\s*무료\s*셔틀)/.test(text) ||
+    (/(?:매시\s*\d|배차|\d{1,2}:\d{2}|\d[\d,]*\s*원)/.test(text) && !/(?:임진강역|불가|금지|제한|단속)/.test(text))
+  if (isPrimary) return 0
+
+  return 1
+}
+
 function mergeEventInfoContents(contents) {
   const lines = []
-  const seen = new Set()
   for (const raw of contents) {
     const splitLines = String(raw || '')
       .split(/\n+/)
       .map((l) => l.trim())
       .filter(Boolean)
     for (const line of splitLines) {
-      const key = normalizeInfoCompare(line)
-      if (!key) continue
-      if ([...seen].some((existing) => existing === key || (existing.length >= 20 && existing.includes(key)) || (key.length >= 20 && key.includes(existing)))) {
+      if (!normalizeInfoCompare(line)) continue
+      const dupIdx = lines.findIndex((existing) => isNearDuplicateInfoLine(existing, line))
+      if (dupIdx >= 0) {
+        if (line.length > lines[dupIdx].length) {
+          lines[dupIdx] = line
+        }
         continue
       }
-      seen.add(key)
       lines.push(line)
     }
   }
-  return lines.join('\n')
+  return lines
+    .map((line, index) => ({ line, index, priority: getInfoLinePriority(line) }))
+    .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+    .map((entry) => entry.line)
+    .join('\n')
 }
 
 function prepareEventInfoItems(rawItems) {
@@ -536,7 +609,7 @@ function splitReadableInfoBlocks(text) {
     const preSplit = line
       .replace(/\s+(?=[※▶•●])/g, '\n')
       .replace(/(?<=[.!?。)\d])\s+(?=\d{1,2}\.\s)/g, '\n')
-      .replace(/(?<=[.!?。)]|출발|도착)\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)\s*:)/g, '\n')
+      .replace(/(?<=[.!?。)]|출발|도착)\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)(?:\s*[:：]|\s+매시|\s+\())/g, '\n')
       .replace(/(?<=[.!?。)])\s+(?=(?:주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내|준비물|문의)\s*[:：])/g, '\n')
       .split('\n')
       .map((s) => s.trim())

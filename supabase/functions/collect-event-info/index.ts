@@ -1186,6 +1186,60 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
     result.push(item);
   }
 
+  const tokenSet = (text: string): Set<string> =>
+    new Set(
+      text
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .split(/\s+/)
+        .map((t) => t.replace(/(?:은|는|이|가|을|를|에|에서|의|로|으로|와|과|도|만)$/, ""))
+        .filter((t) => t.length >= 2),
+    );
+
+  const isNearDuplicateLine = (a: string, b: string): boolean => {
+    const keyA = normalizeForCompare(a);
+    const keyB = normalizeForCompare(b);
+    if (!keyA || !keyB) return false;
+    if (keyA === keyB) return true;
+
+    const routeA = a.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/);
+    const routeB = b.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/);
+    if (routeA && routeB && (routeA[1] !== routeB[1] || routeA[2] !== routeB[2])) {
+      return false;
+    }
+
+    const shorter = keyA.length <= keyB.length ? keyA : keyB;
+    const longer = keyA.length > keyB.length ? keyA : keyB;
+    if (shorter.length >= 16 && longer.includes(shorter)) return true;
+    if (shorter.length >= 26 && keyA.slice(0, 24) === keyB.slice(0, 24)) return true;
+
+    const tokensA = tokenSet(a);
+    const tokensB = tokenSet(b);
+    const smallTokens = tokensA.size <= tokensB.size ? tokensA : tokensB;
+    const largeTokens = tokensA.size > tokensB.size ? tokensA : tokensB;
+    if (smallTokens.size >= 4) {
+      let overlap = 0;
+      for (const token of smallTokens) {
+        if (largeTokens.has(token)) overlap += 1;
+      }
+      if (overlap / smallTokens.size >= 0.62) return true;
+    }
+    return false;
+  };
+
+  const getLinePriority = (line: string): number => {
+    const text = line.trim();
+    if (!text) return 2;
+    if (/(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너)/.test(text)) {
+      return 2;
+    }
+    if (/^(?:운행\s*기간|운영\s*시간|운영\s*일정|입차\s*기준|예매\s*오픈|접수\s*일정|예매처|티켓\s*가격|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|장애인·국가유공자|셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|성인|초등학생|중고등학생|무료입장|지정석|단,\s*휠체어|반입\s*가능|좌식\s*의자|재사용\s*용기|다회용기|휠체어|순환하는\s*무료\s*셔틀)/.test(text) ||
+        (/(?:매시\s*\d|배차|\d{1,2}:\d{2}|\d[\d,]*\s*원)/.test(text) && !/(?:임진강역|불가|금지|제한|단속)/.test(text))) {
+      return 0;
+    }
+    return 1;
+  };
+
   const mergeGroup = (
     items: Candidate[],
     category: Category,
@@ -1197,21 +1251,29 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
       Number(priority.test(textOf(b))) - Number(priority.test(textOf(a)))
     );
     const lines: string[] = [];
-    const seen = new Set<string>();
     for (const item of ordered) {
       const pieces = splitForGrouping(item.content);
       // Preserve short labeled details when sentence splitting would detach them.
       const additions = pieces.length ? pieces : [item.content.trim()];
       for (const piece of additions) {
-        const key = normalizeForCompare(piece);
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        if (!normalizeForCompare(piece)) continue;
+        const dupIdx = lines.findIndex((existing) => isNearDuplicateLine(existing, piece));
+        if (dupIdx >= 0) {
+          if (piece.length > lines[dupIdx].length) {
+            lines[dupIdx] = piece;
+          }
+          continue;
+        }
         lines.push(piece);
       }
     }
     if (!lines.length) return;
+    const sortedLines = lines
+      .map((line, index) => ({ line, index, priority: getLinePriority(line) }))
+      .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+      .map((entry) => entry.line);
     let content = "";
-    for (const line of lines) {
+    for (const line of sortedLines) {
       const next = content ? `${content}\n${line}` : line;
       if (next.length > MAX_GROUPED_CONTENT_CHARS) break;
       content = next;
