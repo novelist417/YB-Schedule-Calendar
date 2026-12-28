@@ -89,14 +89,18 @@ function classify(text: string): Category | null {
   // Emergency/safety notices must not be mistaken for ticket cancellation.
   if (/(응급|응급실|의무실|의료\s*지원|응급처치|구급|대피|대피소|비상구|안전 요원|안전요원|화재|낙뢰|강풍|폭우|침수|구조 요청|개인의 부주의로 발생한 사고|사고 및 피해에 대해서는)/i.test(text)) return "기타";
 
-  // Distinguish event cancellation/refunds from ordinary entry guidance.
-  if (/(행사|공연|축제|콘서트|개최|공식 일정).{0,24}(취소|연기|변경)|(?:취소|연기|延期).{0,24}(행사|공연|축제|콘서트|개최)|우천 취소|기상 악화로.{0,12}(취소|연기)|공연 시간 변경|행사 장소 변경|티켓.{0,12}(환불|취소)|예매.{0,12}(환불|취소)|환불|취소 수수료|취소 및 변경/i.test(text)) return "취소/변경";
+  // Distinguish event cancellation/schedule changes from ticket refunds/cancellations.
+  if (/(행사|공연|축제|콘서트|개최|공식 일정).{0,24}(취소|연기|변경)|(?:취소|연기|延期).{0,24}(행사|공연|축제|콘서트|개최)|우천 취소|기상 악화로.{0,12}(취소|연기)|공연 시간 변경|행사 장소 변경/i.test(text)) return "취소/변경";
+  if (/(티켓.{0,12}(환불|취소)|예매.{0,12}(환불|취소)|환불\s*수수료|취소\s*수수료|부분\s*취소|환불\s*규정|환불\s*안내)/i.test(text)) return "예매";
 
   // Strong parking headings win over incidental recommendations to use public transit.
   if (/(주차장.{0,12}(위치|요금|운영|이용)|(?:무료|유료)\s*주차장|주차\s*(?:요금|비용|위치|안내))/i.test(text)) return "주차";
 
   // Ticket-booth hours, gate opening, and required documents are entry logistics.
   if (/(티켓부스|티켓\s*부스)/i.test(text)) return "입장";
+
+  // Booking signup/payment flows mentioning phone verification belong under 예매, not 입장.
+  if (/(가입|패스권|결제를\s*하면|예매가\s*완료).{0,40}(본인\s*명의|본인\s*인증|예매|결제)|(본인\s*명의|본인\s*인증).{0,40}(가입|패스권|결제|예매가\s*완료)/i.test(text)) return "예매";
 
   // Entry-related FAQ takes priority over incidental mentions of ticket purchase.
   if (/(관람 연령|무료 입장|연령.{0,12}(입장|관람)|재입장|입장 준비물|입장 게이트|입장\s*팔찌|티켓부스.{0,20}(입장|신분증|모바일 티켓)|(?:신분증|모바일 티켓|예매내역서).{0,20}입장|입장.{0,20}(신분증|모바일 티켓|예매내역서)|관객 입장|입장 시간|입장 시작|입장 마감|입장 방법|입장 절차|입장 장소|반입|출입구|현장 입장|입장 확인|손목밴드|보안검색|본인\s*명의.{0,25}(휴대폰|휴대전화)|휴대폰.{0,25}(본인\s*인증|명의\s*확인|필요|본인\s*명의)|휴대전화.{0,25}(본인\s*인증|명의\s*확인|필요|본인\s*명의)|(?:휴대폰|휴대전화).{0,20}본인\s*명의|본인\s*인증.{0,20}(휴대폰|휴대전화)|성인인증|대기\s*명단|밤샘\s*대기|자리\s*맡|대리수령|재발급)/i.test(text)) return "입장";
@@ -117,6 +121,7 @@ function normalizeFaqTitle(title: string): string {
   const value = title.replace(/^Q\d+\s*/i, "").replace(/\s+/g, " ").trim();
   const rules: Array<[RegExp, string]> = [
     [/개인\s*(?:참가\s*)?신청|개인\s*신청/i, "개인 참가 신청 방법"],
+    [/(가입|패스권|결제를\s*하면|예매가\s*완료).*(본인\s*명의|본인\s*인증|예매|결제)/i, "예매 방법 및 본인 인증 안내"],
     [/(1인당|몇\s*매|대리\s*예매|본인\s*명의|휴대폰\s*인증)/i, "티켓 구매 수량 및 본인 인증 안내"],
     [/현장\s*구매|잔여\s*수량/i, "현장 티켓 구매 및 잔여 수량 안내"],
     [/티켓\s*양도|대리\s*수령/i, "티켓 양도 및 본인 확인 안내"],
@@ -1251,9 +1256,8 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
     let title = item.title;
     if (/(?:티켓\s*양도|대리수령|불법\s*양도)/i.test(body)) title = "티켓 양도 및 대리수령 안내";
     else if (/(?:실물\s*티켓|모바일\s*티켓)/i.test(body)) title = "실물·모바일 티켓 안내";
-    else if (/(?:지정석|좌석\s*번호)/i.test(body)) title = "지정석 예매 및 이용 안내";
+    else if (/(?:지정석|좌석\s*번호|티켓\s*가격|\d[\d,]*\s*원)/i.test(body)) title = "티켓 가격·좌석·권종 안내";
     else if (/(?:현장\s*구매|현장\s*판매)/i.test(body)) title = "현장 티켓 구매 안내";
-    else if (/(?:티켓\s*가격|\d[\d,]*\s*원)/i.test(body)) title = "티켓 가격 및 권종 안내";
     else if (/(?:예매처|예매\s*링크|접수\s*링크)/i.test(body)) title = "예매처 및 예매 방법 안내";
     result.push({ ...item, category: "예매", title: title.slice(0, 100) });
   }

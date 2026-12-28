@@ -90,8 +90,44 @@ function normalizeInfoCompare(text) {
     .trim()
 }
 
+function joinBrokenInfoLines(text) {
+  const rawLines = String(text || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (rawLines.length <= 1) return rawLines.join('\n')
+
+  const merged = []
+  const endsWithSentenceStop = /[.!?。:…\]]$/
+  const endsWithSentenceVerb = /(?:입니다|됩니다|습니다|합니다|바랍니다|주세요|세요|시오|가요|나요|까요|어요|아요|해요|예요|에요|네요|군요|지요|죠|됨|함|음|임)$/
+  const endsWithModifierOrParticle = /(?:하는|되는|있는|없는|같은|위한|통한|따른|및|또는|은|는|이|가|을|를|의|에|에서|로|으로|와|과|까지|부터)$/
+  const startsWithNewBlock = /^(?:[▶※\-*#]|\d{1,2}[.)]|https?:\/\/|[가-힣A-Za-z0-9()]+역\s*→|(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩|무료입장|주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내)\s*[:(])/
+
+  for (const line of rawLines) {
+    if (merged.length > 0) {
+      const prev = merged[merged.length - 1]
+      const cleanNext = line.replace(/^[•●]\s*/, '')
+      const prevIsMidSentence =
+        !endsWithSentenceStop.test(prev) &&
+        !endsWithSentenceVerb.test(prev) &&
+        !/https?:\/\/\S+$/.test(prev) &&
+        prev.length >= 12
+      const nextIsBulletOnlyIfNotModifier = /^[•●]\s*/.test(line) && !endsWithModifierOrParticle.test(prev)
+
+      if (prevIsMidSentence && !nextIsBulletOnlyIfNotModifier && !startsWithNewBlock.test(cleanNext)) {
+        merged[merged.length - 1] = `${prev} ${cleanNext}`
+        continue
+      }
+    }
+    merged.push(line)
+  }
+  return merged.join('\n')
+}
+
 function cleanEventInfoContent(rawContent) {
-  return String(rawContent || '')
+  const joined = joinBrokenInfoLines(rawContent)
+  return joined
     .replace(/\s*\+\s*/g, ' ')
     .replace(/^(?:[^?!.\n]{3,90}[?？]\s*(?:\([^)]{1,30}\)\s*)?)+/g, '')
     .replace(/^(?:답변|질문|A|Q)\s*[:.]?\s*/gi, '')
@@ -102,6 +138,8 @@ function cleanEventInfoContent(rawContent) {
     .replace(/^공식\s*홈페이지\s*안내\s+/i, '')
     .replace(/::+/g, ':')
     .replace(/([가-힣a-zA-Z0-9)])\.([가-힣])/g, '$1. $2')
+    .replace(/(성인\s*\([^)]+\))(\d)/g, '$1: $2')
+    .replace(/(?<=[원\d)])\s+(?=(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩)(?:\s*\([^)]+\))?\s*(?:[:：]|\d[\d,]*\s*원)|무료입장\s*대상자)/g, '\n')
     .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
     .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
     .replace(/[ \t]+\n/g, '\n')
@@ -151,6 +189,7 @@ function deriveSpecificTopicFromText(text, category) {
     [/(지정석|좌석\s*번호|스탠딩)/i, '좌석·구역 안내', ['예매', '입장', '기타']],
     [/(취소\s*수수료|환불|예매\s*취소|참가\s*취소|취소\s*및\s*변경)/i, '예매 취소·환불 기준', ['예매', '취소/변경', '기타']],
     [/(재입장)/i, '재입장 가능 여부', null],
+    [/(가입|패스권|결제를\s*하면|결제\s*진행|예매가\s*완료)[\s\S]*(본인\s*명의|본인\s*인증|예매|결제)|(본인\s*명의|본인\s*인증)[\s\S]*(가입|패스권|결제|예매가\s*완료)/i, '예매 방법·본인 인증 안내', ['예매', '입장', '기타']],
     [/(신분증|신분\s*확인|본인\s*확인|본인\s*인증|본인\s*명의)/i, '신분증·본인 확인 기준', null],
     [/(할인\s*대상|증빙\s*서류|증빙서류)/i, '할인 대상 증빙서류 안내', null],
     [/(관람\s*연령|무료\s*입장|미취학|어린이|보호자)/i, '관람 연령·무료 입장 기준', null],
@@ -193,6 +232,13 @@ function cleanEventInfoTitle(rawTitle, content, category) {
   const hadQuestionForm =
     /[?？]/.test(title) ||
     /(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
+
+  if (
+    title === '신분증·본인 확인 기준' &&
+    /(가입|패스권|결제를\s*하면|결제\s*진행|예매가\s*완료)/.test(content)
+  ) {
+    return '예매 방법·본인 인증 안내'
+  }
 
   if (isGenericInfoTitle(title)) {
     const contentTopic = deriveSpecificTopicFromText(content, category)
@@ -313,7 +359,21 @@ function isCoreScheduleInfoItem(item) {
 
 function getEventInfoTabGroup(item) {
   const cat = String(item?.category || '').trim()
+  const title = String(item?.displayTitle || item?.title || '').trim()
+  const content = String(item?.displayContent || item?.content || '').trim()
+  const combined = `${title} ${content}`
+
   if (cat === '예매') return 'booking'
+  if (/(예매\s*방법|가입[\s\S]*패스권|패스권[\s\S]*결제|결제를\s*하면[\s\S]*예매가\s*완료|지정석\s*예매)/.test(combined)) {
+    return 'booking'
+  }
+  if (
+    cat === '취소/변경' &&
+    /(예매\s*취소|티켓.*환불|환불\s*수수료|취소\s*수수료|부분\s*취소|취소.*환불|환불\s*규정|환불\s*안내)/.test(combined) &&
+    !/(우천|기상\s*악화|행사\s*취소|공연\s*취소|일정\s*변경)/.test(title)
+  ) {
+    return 'booking'
+  }
   if (cat === '주차' || cat === '교통' || cat === '셔틀') return 'transport'
   if (cat === '입장' || cat === '취소/변경') return 'entry'
   if (isCoreScheduleInfoItem(item)) return 'schedule'
@@ -332,11 +392,14 @@ function getTopicMergeSpec(item) {
     if (/(예매처|예매\s*링크)/.test(title)) {
       return { key: 'booking:예매처', category: '예매', title: '예매처 및 예매 링크' }
     }
-    if (/(티켓\s*가격|권종)/.test(title)) {
-      return { key: 'booking:가격', category: '예매', title: '티켓 가격·권종 안내' }
+    if (/(티켓\s*가격|권종|지정석|좌석·구역)/.test(title)) {
+      return { key: 'booking:가격', category: '예매', title: '티켓 가격·좌석·권종 안내' }
     }
     if (/(티켓\s*양도|대리\s*수령)/.test(title)) {
       return { key: 'booking:양도', category: '예매', title: '티켓 양도·대리 수령 제한' }
+    }
+    if (/(예매\s*취소|환불)/.test(title)) {
+      return { key: 'booking:환불', category: '예매', title: '예매 취소·환불 기준' }
     }
   }
 
@@ -470,14 +533,16 @@ function splitReadableInfoBlocks(text) {
       .replace(/\s+(?=[※▶•●])/g, '\n')
       .replace(/(?<=[.!?。)\d])\s+(?=\d{1,2}\.\s)/g, '\n')
       .replace(/(?<=[.!?。)]|출발|도착)\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)\s*:)/g, '\n')
+      .replace(/(?<=[.!?。)])\s+(?=(?:주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내|준비물|문의)\s*[:：])/g, '\n')
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean)
 
     for (const chunk of preSplit) {
-      if (chunk.length > 110) {
+      if (chunk.length > 75) {
         const sentences = chunk
-          .split(/(?<=[.!?。])\s+/)
+          .replace(/(?<=[.!?。])\s+(?=단,\s)/g, '\n')
+          .split(/(?<=[.!?。])\s+|\n/)
           .map((s) => s.trim())
           .filter(Boolean)
         if (sentences.length >= 2) {
