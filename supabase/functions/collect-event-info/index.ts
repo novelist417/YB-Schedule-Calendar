@@ -2025,6 +2025,23 @@ Deno.serve(async (req: Request) => {
 
           seenCandidateKeys.add(key);
           seenCandidates.push(item);
+
+          if (!previewOnly) {
+            const { error: insertError } = await supabase
+              .from("event_info_items")
+              .insert({
+                schedule_id: source.schedule_id,
+                source_id: source.id,
+                category: item.category,
+                title: item.title,
+                content: item.content,
+                source_url: item.source_url,
+                review_status: "pending",
+              });
+            if (insertError) throw insertError;
+            itemsFound++;
+          }
+
           candidatePreviews.push({
             source_name: source.source_name,
             schedule_id: source.schedule_id,
@@ -2035,12 +2052,16 @@ Deno.serve(async (req: Request) => {
             content: item.content,
             source_url: item.source_url,
             is_faq: item.is_faq === true,
-            decision: "would_insert",
+            decision: previewOnly ? "would_insert" : "inserted",
           });
         }
 
-        // Deliberately preview-only: do not insert event_info_items and do not
-        // update event_info_sources.last_checked_at in this collector build.
+        if (!previewOnly) {
+          await supabase
+            .from("event_info_sources")
+            .update({ last_checked_at: new Date().toISOString() })
+            .eq("id", source.id);
+        }
       } catch (error) {
         errors.push(`${source.source_name}: ${error instanceof Error ? error.message : String(error)}`);
       }
