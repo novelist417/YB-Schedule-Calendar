@@ -7594,8 +7594,13 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
         .recap-member-grid {
           display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+          grid-template-columns: repeat(5, minmax(0, 1fr));
           gap: 10px;
+        }
+
+        .recap-member-item.is-full-band {
+          border-color: #5c202a;
+          background: linear-gradient(180deg, rgba(123, 32, 45, 0.16) 0%, #0d0d0d 100%);
         }
 
         .recap-member-item {
@@ -7776,6 +7781,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
           .recap-member-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+
+          .recap-member-item.is-full-band {
+            grid-column: 1 / -1;
           }
         }
 
@@ -8812,10 +8821,17 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           })
           const topTypeEntry = Object.entries(typeCounts).sort((a, b) => b[1] - a[1])[0]
 
-          const memberCounts = YB_MEMBERS.map((member) => ({
-            name: member,
-            count: attendedPast.filter((s) => Array.isArray(s.members) && s.members.includes(member)).length,
-          }))
+          const fullBandCount = attendedPast.filter(
+            (s) => Array.isArray(s.members) && YB_MEMBERS.every((member) => s.members.includes(member))
+          ).length
+          const memberCounts = [
+            { name: 'YB 완전체', count: fullBandCount, isFullBand: true },
+            ...YB_MEMBERS.map((member) => ({
+              name: member,
+              count: attendedPast.filter((s) => Array.isArray(s.members) && s.members.includes(member)).length,
+              isFullBand: false,
+            })),
+          ]
           const maxMemberCount = Math.max(1, ...memberCounts.map((m) => m.count))
           const hasUnlabeledMembers = attendedPast.some((s) => !Array.isArray(s.members) || s.members.length === 0)
 
@@ -8930,7 +8946,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   <>
                     <div className="recap-stats-grid">
                       <div className="recap-stat-card">
-                        <span className="recap-stat-label">다녀온 YB 무대</span>
+                        <span className="recap-stat-label">참석한 YB 일정</span>
                         <strong className="recap-stat-value">{attendedPast.length}회</strong>
                         <span className="recap-stat-sub">앞으로 갈 예정 {attendedUpcoming.length}건</span>
                       </div>
@@ -8963,7 +8979,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       </div>
                       <div className="recap-member-grid">
                         {memberCounts.map((member) => (
-                          <div className="recap-member-item" key={member.name}>
+                          <div
+                            className={member.isFullBand ? 'recap-member-item is-full-band' : 'recap-member-item'}
+                            key={member.name}
+                          >
                             <div className="recap-member-top">
                               <strong>{member.name}</strong>
                               <span>{member.count}회</span>
