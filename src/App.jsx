@@ -7,9 +7,11 @@ const TYPE_COLORS = {
   '콘서트/팬미팅': '#E28C29',
   대학축제: '#229B2F',
   '축제/행사': '#7C5CFF',
+  '방송/녹화': '#2673C8',
   방송: '#2673C8',
   음원발매: '#00B4D8',
   예매일정: '#E03E36',
+  기타: '#8E95A5',
   기념일: '#E5C700',
   페스티벌: '#7C5CFF',
   '지역축제/행사': '#7C5CFF',
@@ -19,9 +21,10 @@ const TYPE_OPTIONS = [
   '콘서트/팬미팅',
   '대학축제',
   '축제/행사',
-  '방송',
+  '방송/녹화',
   '음원발매',
   '예매일정',
+  '기타',
   '기념일',
 ]
 
@@ -33,7 +36,7 @@ function isAttendanceEligibleSchedule(schedule) {
   if (schedule.recurrence_type === 'yearly') return false
   const type = normalizeScheduleType(schedule.schedule_type)
   if (NON_PERFORMANCE_TYPES.includes(type)) return false
-  if (type === '방송') {
+  if (type === '방송/녹화') {
     const text = [schedule.title, schedule.calendar_title, schedule.place, schedule.details]
       .filter(Boolean)
       .join(' ')
@@ -45,6 +48,7 @@ function isAttendanceEligibleSchedule(schedule) {
 function normalizeScheduleType(type) {
   const value = String(type || '').trim()
   if (value === '지역축제/행사' || value === '페스티벌') return '축제/행사'
+  if (value === '방송') return '방송/녹화'
   return value || '축제/행사'
 }
 
@@ -53,7 +57,7 @@ const YB_MEMBERS = ['윤도현', '박태희', '김진원', '허준']
 const EMPTY_FORM = {
   title: '',
   calendar_title: '',
-  schedule_type: '방송',
+  schedule_type: '방송/녹화',
   event_date: '',
   event_time: '',
   end_date: '',
