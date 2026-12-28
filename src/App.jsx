@@ -1795,31 +1795,44 @@ function App() {
         }
       }
 
-      const invokeBody = singleScheduleId ? { schedule_id: singleScheduleId } : {}
       const { data: sessionData } = await supabase.auth.getSession()
       const accessToken = sessionData?.session?.access_token || session?.access_token || ''
-      const { data, error } = await supabase.functions.invoke('collect-event-info', {
-        body: invokeBody,
-        headers: accessToken
-          ? { Authorization: `Bearer ${accessToken}`, 'x-user-token': accessToken }
-          : undefined,
-      })
+      const invokeHeaders = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined
 
-      if (error) {
-        let detailMsg = error.message
-        try {
-          if (error.context && typeof error.context.json === 'function') {
-            const errJson = await error.context.json()
-            if (errJson?.error || errJson?.message || errJson?.detail) {
-              detailMsg = `${errJson.error || errJson.message}${errJson.detail ? ` (${errJson.detail})` : ''}`
-            }
-          }
-        } catch {}
-        if (!silent) {
-          setEventReviewMessage(`정보 수집 실패: ${detailMsg}`)
-          alert(`정보 수집에 실패했습니다.\n${detailMsg}`)
+      let totalFound = 0
+      let totalChecked = 0
+      const targetsToCollect = singleScheduleId
+        ? list.filter((s) => s.id === singleScheduleId)
+        : list
+
+      for (let idx = 0; idx < targetsToCollect.length; idx += 1) {
+        const target = targetsToCollect[idx]
+        if (!silent && targetsToCollect.length > 1) {
+          setEventReviewMessage(`공식 링크 수집 중 (${idx + 1}/${targetsToCollect.length}): ${target.title || '일정'}`)
         }
-        return { ok: false, error }
+        const { data, error } = await supabase.functions.invoke('collect-event-info', {
+          body: { schedule_id: target.id },
+          headers: invokeHeaders,
+        })
+
+        if (error) {
+          let detailMsg = error.message
+          try {
+            if (error.context && typeof error.context.json === 'function') {
+              const errJson = await error.context.json()
+              if (errJson?.error || errJson?.message || errJson?.detail) {
+                detailMsg = `${errJson.error || errJson.message}${errJson.detail ? ` (${errJson.detail})` : ''}`
+              }
+            }
+          } catch {}
+          if (!silent) {
+            setEventReviewMessage(`정보 수집 실패 (${target.title || '일정'}): ${detailMsg}`)
+            alert(`정보 수집에 실패했습니다.\n[${target.title || '일정'}] ${detailMsg}`)
+          }
+          return { ok: false, error }
+        }
+        totalFound += Number(data?.items_found || 0)
+        totalChecked += Number(data?.sources_checked || 0)
       }
 
       if (singleScheduleId && selectedSchedule?.id === singleScheduleId) {
@@ -1830,13 +1843,11 @@ function App() {
       }
 
       if (!silent) {
-        const foundCount = Number(data?.items_found || 0)
-        const checkedCount = Number(data?.sources_checked || 0)
-        const msg = `정보 수집 완료: ${checkedCount}개 링크 확인, 새 안내 ${foundCount}건 자동 등록`
+        const msg = `정보 수집 완료: ${totalChecked}개 링크 확인, 새 안내 ${totalFound}건 자동 등록`
         setEventReviewMessage(msg)
         alert(msg)
       }
-      return { ok: true, data }
+      return { ok: true, data: { items_found: totalFound, sources_checked: totalChecked } }
     } catch (err) {
       if (!silent) {
         const msg = err?.message || String(err)
