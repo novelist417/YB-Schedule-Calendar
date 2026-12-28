@@ -3404,6 +3404,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       return
     }
 
+    if (!editingRequest) {
+      supabase.functions
+        .invoke('notify-schedule-request', {
+          body: {
+            title: requestForm.title.trim(),
+            request_type: requestForm.request_type,
+            details: requestForm.details.trim(),
+            submitter_email: session.user.email,
+          },
+        })
+        .catch(() => {})
+    }
+
     await loadMyRequests()
 
     if (isAdmin) {
@@ -3458,6 +3471,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       )
 
       return
+    }
+
+    if (!editingRequest) {
+      supabase.functions
+        .invoke('notify-schedule-request', {
+          body: {
+            title: requestForm.title.trim(),
+            request_type: requestForm.request_type,
+            details: requestForm.details.trim(),
+            submitter_email: session.user.email,
+          },
+        })
+        .catch(() => {})
     }
 
     await loadMyRequests()
@@ -7063,21 +7089,62 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         .important-notice-modal {
-          width: min(440px, 100%);
+          width: min(520px, 100%);
+          max-height: min(86dvh, 720px);
+          max-height: min(86vh, 720px);
           box-sizing: border-box;
-          padding: 24px;
-          border: 1px solid rgba(255, 255, 255, 0.1);
+          display: flex;
+          flex-direction: column;
+          padding: 22px 24px 20px;
+          border: 1px solid rgba(255, 255, 255, 0.12);
           border-radius: 14px;
           background: #202020;
           color: #fff;
-          box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+          box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+          overflow: hidden;
+        }
+
+        .important-notice-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 10px;
+          flex-shrink: 0;
         }
 
         .important-notice-label {
-          margin-bottom: 8px;
           color: #e77fb5;
           font-size: 12px;
           font-weight: 700;
+        }
+
+        .important-notice-close {
+          width: 30px;
+          height: 30px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 8px;
+          background: #2a2a2a;
+          color: #ddd;
+          font-size: 16px;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .important-notice-close:hover {
+          background: #383838;
+          color: #fff;
+        }
+
+        .important-notice-body {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-y: auto;
+          padding-right: 6px;
+          -webkit-overflow-scrolling: touch;
         }
 
         .important-notice-modal h2 {
@@ -7091,24 +7158,28 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           white-space: pre-line;
           color: #ddd;
           font-size: 14px;
-          line-height: 1.65;
+          line-height: 1.68;
+          word-break: keep-all;
+          overflow-wrap: anywhere;
         }
 
-        .important-notice-modal > button {
+        .important-notice-confirm {
           display: block;
           width: 100%;
-          margin-top: 20px;
+          flex-shrink: 0;
+          margin-top: 16px;
           padding: 11px 14px;
           border: 0;
           border-radius: 8px;
-          background: #333;
+          background: #7b202d;
           color: #fff;
           font-size: 14px;
+          font-weight: 700;
           cursor: pointer;
         }
 
-        .important-notice-modal > button:hover {
-          background: #444;
+        .important-notice-confirm:hover {
+          background: #922837;
         }
 
         /* =========================================================
@@ -7923,7 +7994,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 setInfoSection('home')
               }}
             >
-              안내·요청{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" style={{ marginLeft: 6 }} />}
+              안내·요청{(hasUnreadUpdates || (isAdmin && allRequests.some((r) => r.status !== 'done'))) && (
+                <i className="new-update-dot" aria-label="새 알림" style={{ marginLeft: 6 }} />
+              )}
             </button>
           </nav>
 
@@ -7984,7 +8057,27 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   setInfoSection('requests'); setPage('requests');
                   if (isAdmin) loadAllRequests(); else loadMyRequests()
                 }}>
-                  <strong>요청사항</strong>
+                  <strong>
+                    요청사항
+                    {isAdmin && (() => {
+                      const pendingCount = allRequests.filter((r) => r.status !== 'done').length
+                      return pendingCount > 0 ? (
+                        <span
+                          style={{
+                            marginLeft: 8,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: '#7b202d',
+                            color: '#fff',
+                            fontSize: 11,
+                            fontWeight: 700,
+                          }}
+                        >
+                          미처리 {pendingCount}
+                        </span>
+                      ) : null
+                    })()}
+                  </strong>
                   <span>{session ? '일정 추가·수정 등의 요청을 남깁니다.' : '로그인 후 요청사항을 남길 수 있습니다.'}</span>
                 </button>
 
@@ -11591,13 +11684,25 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               className="important-notice-modal"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="important-notice-label">중요 공지</div>
-              <h2>{importantNotice.title}</h2>
-              {importantNotice.image_url && (
-                <img className="important-notice-image" src={importantNotice.image_url} alt="공지 이미지" />
-              )}
-              <p>{importantNotice.content}</p>
-              <button type="button" onClick={closeImportantNotice}>
+              <div className="important-notice-header">
+                <div className="important-notice-label">중요 공지</div>
+                <button
+                  type="button"
+                  className="important-notice-close"
+                  onClick={closeImportantNotice}
+                  aria-label="공지 닫기"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="important-notice-body">
+                <h2>{importantNotice.title}</h2>
+                {importantNotice.image_url && (
+                  <img className="important-notice-image" src={importantNotice.image_url} alt="공지 이미지" />
+                )}
+                <p>{importantNotice.content}</p>
+              </div>
+              <button type="button" className="important-notice-confirm" onClick={closeImportantNotice}>
                 확인
               </button>
             </div>
