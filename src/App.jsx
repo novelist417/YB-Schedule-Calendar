@@ -1189,6 +1189,7 @@ function App() {
   const [autoImportLoading, setAutoImportLoading] = useState(false)
   const [autoImportSaving, setAutoImportSaving] = useState(false)
   const [autoImportError, setAutoImportError] = useState('')
+  const [collectingEventInfo, setCollectingEventInfo] = useState(false)
   const autoImportFileRef = useRef(null)
   const [showAddScheduleMenu, setShowAddScheduleMenu] = useState(false)
 
@@ -1722,6 +1723,111 @@ function App() {
       setEventReviewDecisions([])
     }
     setEventReviewLoading(false)
+  }
+
+  function isCollectibleOfficialUrl(url) {
+    const value = String(url || '').trim()
+    if (!/^https?:\/\//i.test(value)) return false
+    if (/instagram\.com|instagr\.am/i.test(value)) return false
+    return true
+  }
+
+  async function syncAndCollectEventInfo(targetSchedules, options = {}) {
+    const { silent = false, singleScheduleId = '' } = options
+    const list = (Array.isArray(targetSchedules) ? targetSchedules : []).filter(
+      (s) => s?.id && isCollectibleOfficialUrl(s.related_link)
+    )
+    if (!list.length) {
+      if (!silent) {
+        alert('수집 가능한 공식 홈페이지 링크가 등록된 일정이 없습니다.\n(인스타그램 링크는 자동 수집에서 제외됩니다.)')
+      }
+      return { ok: false, skipped: true }
+    }
+
+    if (!silent) {
+      setCollectingEventInfo(true)
+      setEventReviewMessage('공식 링크에서 행사 정보를 수집하고 있습니다…')
+    }
+
+    try {
+      const scheduleIds = list.map((s) => s.id)
+      const { data: existingSources } = await supabase
+        .from('event_info_sources')
+        .select('id, schedule_id, source_url')
+        .in('schedule_id', scheduleIds)
+
+      const sourceBySchedule = new Map()
+      ;(existingSources || []).forEach((src) => {
+        if (!sourceBySchedule.has(src.schedule_id)) {
+          sourceBySchedule.set(src.schedule_id, src)
+        }
+      })
+
+      for (const item of list) {
+        const cleanUrl = String(item.related_link || '').trim()
+        const existing = sourceBySchedule.get(item.id)
+        if (existing) {
+          if (existing.source_url !== cleanUrl) {
+            await supabase
+              .from('event_info_sources')
+              .update({
+                source_name: item.title || '공식 안내',
+                source_url: cleanUrl,
+                is_active: true,
+              })
+              .eq('id', existing.id)
+          }
+        } else {
+          await supabase.from('event_info_sources').insert({
+            schedule_id: item.id,
+            source_name: item.title || '공식 안내',
+            source_url: cleanUrl,
+            source_type: 'official',
+            is_active: true,
+          })
+        }
+      }
+
+      const invokeBody = singleScheduleId ? { schedule_id: singleScheduleId } : {}
+      const { data, error } = await supabase.functions.invoke('collect-event-info', {
+        body: invokeBody,
+      })
+
+      if (error) {
+        if (!silent) {
+          setEventReviewMessage(`정보 수집 실패: ${error.message}`)
+          alert(`정보 수집에 실패했습니다.\n${error.message}\n\n(Supabase Edge Function 'collect-event-info' 배포 여부를 확인해 주세요.)`)
+        }
+        return { ok: false, error }
+      }
+
+      if (singleScheduleId && selectedSchedule?.id === singleScheduleId) {
+        await loadEventInfoItems(singleScheduleId)
+      }
+      if (page === 'event-review') {
+        await loadEventReviewQueue()
+      }
+
+      if (!silent) {
+        const foundCount = Number(data?.items_found || 0)
+        const checkedCount = Number(data?.sources_checked || 0)
+        const msg = `정보 수집 완료: ${checkedCount}개 링크 확인, 새 안내 ${foundCount}건 자동 등록`
+        setEventReviewMessage(msg)
+        alert(msg)
+      }
+      return { ok: true, data }
+    } catch (err) {
+      if (!silent) {
+        const msg = err?.message || String(err)
+        setEventReviewMessage(`정보 수집 오류: ${msg}`)
+        alert(`정보 수집 중 오류가 발생했습니다.\n${msg}`)
+      }
+      return { ok: false, error: err }
+    } finally {
+      if (!silent) {
+        setCollectingEventInfo(false)
+      }
+    }
   }
 
   function updateEventReviewDraft(candidate, field, value) {
@@ -2515,9 +2621,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       })
     )
 
-    const { error } = await supabase
+    const { data: insertedRows, error } = await supabase
       .from('schedules')
       .insert(payloads)
+      .select('id, title, related_link')
 
     if (error) {
       console.error(
@@ -2529,6 +2636,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       )
       setAutoImportSaving(false)
       return
+    }
+
+    if (Array.isArray(insertedRows) && insertedRows.length) {
+      syncAndCollectEventInfo(insertedRows, { silent: true })
     }
 
     await loadSchedules()
@@ -2853,13 +2964,17 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           .from('schedules')
           .update(dataToSave)
           .eq('id', editingSchedule.id)
+          .select('id, title, related_link')
+          .single()
       }
       return supabase
         .from('schedules')
         .insert(dataToSave)
+        .select('id, title, related_link')
+        .single()
     }
 
-    let { error } = await savePayload(extendedPayload)
+    let { data: savedRow, error } = await savePayload(extendedPayload)
     let schemaMissingNotice = false
 
     if (error && /(?:column|schema cache)/i.test(error.message || '')) {
@@ -2870,6 +2985,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         extendedPayload.setlist
       )
       const fallbackResult = await savePayload(corePayload)
+      savedRow = fallbackResult.data
       error = fallbackResult.error
       if (!error && hasExtendedData) {
         schemaMissingNotice = true
@@ -2885,6 +3001,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       setFormError(error.message)
       setSaving(false)
       return
+    }
+
+    if (savedRow && isCollectibleOfficialUrl(savedRow.related_link)) {
+      syncAndCollectEventInfo([savedRow], { silent: true, singleScheduleId: savedRow.id })
     }
 
     await loadSchedules()
@@ -8332,7 +8452,18 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 <h1>일정 정보 검토</h1>
                 <p className="page-description">자동 수집된 안내(승인·대기)는 일정 상세 화면에 바로 표시되며, 제외할 항목을 숨기거나 대기 항목을 일괄 승인할 수 있습니다.</p>
               </div>
-              <button type="button" className="add-schedule-button" onClick={loadEventReviewQueue} disabled={eventReviewLoading}>새로고침</button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="save-schedule-button"
+                  style={{ width: 'auto', padding: '0 14px' }}
+                  onClick={() => syncAndCollectEventInfo(schedules)}
+                  disabled={collectingEventInfo || eventReviewLoading}
+                >
+                  {collectingEventInfo ? '정보 수집 중…' : '전체 공식 링크 일괄 수집'}
+                </button>
+                <button type="button" className="add-schedule-button" onClick={loadEventReviewQueue} disabled={eventReviewLoading || collectingEventInfo}>새로고침</button>
+              </div>
             </div>
             {eventReviewMessage && <p role="status" style={{ color: 'var(--muted-text, #999)', fontSize: 13, margin: '0 0 14px' }}>{eventReviewMessage}</p>}
             {eventReviewLoading ? <div className="empty-list">검토 항목을 불러오는 중…</div> : (
@@ -10456,6 +10587,20 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                 삭제
                               </button>
                             </>
+                          )}
+                          {isCollectibleOfficialUrl(selectedSchedule.related_link) && (
+                            <button
+                              type="button"
+                              className="review-open-button"
+                              disabled={collectingEventInfo}
+                              onClick={() =>
+                                syncAndCollectEventInfo([selectedSchedule], {
+                                  singleScheduleId: selectedSchedule.id,
+                                })
+                              }
+                            >
+                              {collectingEventInfo ? '수집 중…' : '공식 링크 정보 수집'}
+                            </button>
                           )}
                           <button
                             type="button"
