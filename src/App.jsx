@@ -4,20 +4,36 @@ import { Analytics } from '@vercel/analytics/react'
 import { Lunar } from 'lunar-javascript'
 
 const TYPE_COLORS = {
-  방송: '#2673C8',
-  '지역축제/행사': '#6D58D8',
-  기념일: '#D9C900',
-  대학축제: '#229B2F',
   '콘서트/팬미팅': '#E28C29',
+  대학축제: '#229B2F',
+  '축제/행사': '#7C5CFF',
+  방송: '#2673C8',
+  음원발매: '#00B4D8',
+  예매일정: '#E03E36',
+  기념일: '#E5C700',
+  페스티벌: '#7C5CFF',
+  '지역축제/행사': '#7C5CFF',
 }
 
 const TYPE_OPTIONS = [
-  '방송',
-  '지역축제/행사',
-  '기념일',
-  '대학축제',
   '콘서트/팬미팅',
+  '대학축제',
+  '축제/행사',
+  '방송',
+  '음원발매',
+  '예매일정',
+  '기념일',
 ]
+
+const NON_PERFORMANCE_TYPES = ['기념일', '예매일정', '음원발매']
+
+function normalizeScheduleType(type) {
+  const value = String(type || '').trim()
+  if (value === '지역축제/행사' || value === '페스티벌') return '축제/행사'
+  return value || '축제/행사'
+}
+
+const YB_MEMBERS = ['윤도현', '박태희', '김진원', '허준']
 
 const EMPTY_FORM = {
   title: '',
@@ -27,6 +43,10 @@ const EMPTY_FORM = {
   event_time: '',
   end_date: '',
   end_time: '',
+  stage_time: '',
+  rehearsal_time: '',
+  members: [],
+  setlist: '',
   place: '',
   address: '',
   details: '',
@@ -36,6 +56,771 @@ const EMPTY_FORM = {
   recurrence_calendar: 'solar',
   recurrence_month: '',
   recurrence_day: '',
+}
+
+function getLocalTodayIso() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseSetlistLines(setlistText) {
+  return String(setlistText || '')
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim() || line)
+}
+
+const DETAIL_TAB_CONFIG = [
+  { key: 'basic', label: '기본 정보', categories: [], hint: '' },
+  { key: 'schedule', label: '행사 일정', categories: ['기타'], hint: '행사 전체 일정·운영시간 안내' },
+  { key: 'booking', label: '예매 정보', categories: ['예매'], hint: '예매처·예매 오픈·가격·확인 안내' },
+  { key: 'transport', label: '교통·주차', categories: ['주차', '교통', '셔틀'], hint: '주차장, 대중교통, 셔틀버스 안내' },
+  { key: 'entry', label: '입장·유의사항', categories: ['입장', '취소/변경'], hint: '티켓부스·입장 기준, 반입물품, 취소·환불 안내' },
+  { key: 'etc', label: 'FAQ·기타', categories: ['기타'], hint: '물품보관·현장 시설 및 기타 안내' },
+]
+
+function normalizeInfoCompare(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+    .trim()
+}
+
+function joinBrokenInfoLines(text) {
+  const rawLines = String(text || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (rawLines.length <= 1) return rawLines.join('\n')
+
+  const merged = []
+  const endsWithSentenceStop = /[.!?。:…\]]$/
+  const endsWithSentenceVerb = /(?:입니다|됩니다|습니다|합니다|바랍니다|주세요|세요|시오|가요|나요|까요|어요|아요|해요|예요|에요|네요|군요|지요|죠|됨|함|음|임)$/
+  const endsWithModifierOrParticle = /(?:하는|되는|있는|없는|같은|위한|통한|따른|및|또는|은|는|이|가|을|를|의|에|에서|로|으로|와|과|까지|부터)$/
+  const startsWithNewBlock = /^(?:[▶※\-*#]|\d{1,2}[.)]|https?:\/\/|[가-힣A-Za-z0-9()]+역\s*→|(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩|무료입장|주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내|위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품|무료\s*주차장|임시\s*주차장|유료\s*주차장|셔틀\s*탑승|도보\s*이동)\s*[:(]?|(?:반입\s*금지\s*물품|안전한\s*관람을\s*위해|현장\s*스태프|지정된\s*위치|하차\s*시|별도\s*보관에|개인이\s*반입한))/
+
+  for (const line of rawLines) {
+    if (merged.length > 0) {
+      const prev = merged[merged.length - 1]
+      const cleanNext = line.replace(/^[•●]\s*/, '')
+      const prevIsMidSentence =
+        !endsWithSentenceStop.test(prev) &&
+        !endsWithSentenceVerb.test(prev) &&
+        !/https?:\/\/\S+$/.test(prev) &&
+        prev.length >= 12
+      const nextIsBulletOnlyIfNotModifier = /^[•●]\s*/.test(line) && !endsWithModifierOrParticle.test(prev)
+
+      if (prevIsMidSentence && !nextIsBulletOnlyIfNotModifier && !startsWithNewBlock.test(cleanNext)) {
+        merged[merged.length - 1] = `${prev} ${cleanNext}`
+        continue
+      }
+    }
+    merged.push(line)
+  }
+  return merged.join('\n')
+}
+
+function cleanEventInfoContent(rawContent) {
+  const joined = joinBrokenInfoLines(rawContent)
+  return joined
+    .replace(/\s*\+\s*/g, ' ')
+    .replace(/^(?:[^?!.\n]{3,90}[?？]\s*(?:\([^)]{1,30}\)\s*)?)+/g, '')
+    .replace(/^(?:답변|질문|A|Q)\s*[:.]?\s*/gi, '')
+    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, '')
+    .replace(/\s*(?:대회요강|상세\s*일정|공지사항|자주\s*묻는\s*질문)\s*(?:전체|상세)?\s*보기\s*→\s*(?:Q\.?)?/gi, ' ')
+    .replace(/\s*참가\s*기념품(?:\s*확대\s*보기)+/gi, ' ')
+    .replace(/\s*행사\s*안내의\s*최신\s*여부는\s*승인\s*전에\s*재확인\s*필요\.?/gi, ' ')
+    .replace(/^공식\s*홈페이지\s*안내\s+/i, '')
+    .replace(/::+/g, ':')
+    .replace(/([가-힣a-zA-Z0-9)])\.([가-힣])/g, '$1. $2')
+    .replace(/(성인\s*\([^)]+\))(\d)/g, '$1: $2')
+    .replace(/(?<=[원\d).!?])\s+(?=(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩)(?:\s*\([^)]+\))?\s*(?:[:：]|\d[\d,]*\s*원)|무료입장\s*대상자)/g, '\n')
+    .replace(/\s+(?=(?:무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|문산역\s*배차|운정중앙역\s*배차|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?:\s|[:：(]|$))/g, '\n')
+    .replace(/(^|\n|\s)(무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?!\s*[:：])\s+/g, '$1$2: ')
+    .replace(/(^|\n)(유료\s*주차장\s*[:：]\s*[^\n]*?\))\s+(?=입차\s*기준)/g, '$1$2\n')
+    .replace(/\s+(?=장애인·국가유공자\s*100%\s*감면)/g, '\n')
+    .replace(/\s+(?=(?:교통\s*혼잡으로\s*인한|주차\s*공간\s*부족이\s*예상됩니다|현장\s*상황\s*및\s*행사\s*일정에\s*따라|행사\s*기간\s*동안\s*행사장\s*주변\s*도로의\s*불법주정차|모든\s*정류장에는\s*안내\s*배너가|반입\s*가능\s*여부는\s*현장\s*상황|장시간\s*야외\s*환경에서\s*발생할\s*수\s*있는))/g, '\n')
+    .replace(/\s+(?=(?:문산역\s*→\s*임진강역|임진강역\s*→\s*문산역|운정중앙역\s*\(GTX-A\)\s*—?\s*\d+번\s*출구))/g, '\n')
+    .replace(/(^|\s)(?<!등\s)(위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료)(?!\s*[:：])\s+/g, '\n$2: ')
+    .replace(/(^|\s)기타\s+(각종\s*조리)/g, '\n기타 금지 물품: $1$2')
+    .replace(/\s+(?=(?:휴대폰을\s*제외한\s*모든\s*촬영\s*장비|주류\s*및\s*유색\s*음료를\s*포함한|배달·포장\s*음식\s*등|처방\s*여부를\s*확인할\s*수\s*없는|공\s*종류\s*\(|드론\s*및\s*원격|대형\s*현수막|확성기,\s*휴대용|시가,\s*파이프담배|아이스박스))/g, '\n')
+    .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
+    .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+}
+
+function isGenericInfoTitle(title) {
+  const normalized = String(title || '').replace(/\s+/g, ' ').trim()
+  return /^(?:예매\s*확인|예매\s*안내|예매\s*및\s*티켓\s*안내|티켓\s*안내|입장\s*안내|입장\s*및\s*관람\s*안내|행사\s*이용\s*안내|기타\s*안내|이용\s*안내|유의\s*사항|주의\s*사항|공지\s*사항|취소\/변경\s*관련\s*공식\s*안내|입장\s*관련\s*공식\s*안내|안내)$/i.test(normalized)
+}
+
+function isNoiseEventInfoItem(rawTitle, content) {
+  const t = String(rawTitle || '').trim()
+  const c = String(content || '').trim()
+  if (!c) return true
+  if (normalizeInfoCompare(t) === normalizeInfoCompare(c) && c.length < 40) return true
+  if (/자동\s*수집\s*후보\s*[—-]\s*내용\s*확인\s*필요/i.test(c)) return true
+  if (/^전체\s*보기\s*→\s*Q$/i.test(c) || /^전체\s*보기\s*→\s*Q$/i.test(t)) return true
+  if (/주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(t) || /주변\s*맛집·할인\s*안내.*코스\s*미리보기/i.test(c)) return true
+  if (/즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(t) || /즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(c)) return true
+  if (/^지급품\s+/i.test(t) || /^지급품\s*[:：]/i.test(c)) return true
+  return false
+}
+
+function deriveSpecificTopicFromText(text, category) {
+  const value = String(text || '')
+  const cat = String(category || '').trim()
+  const rules = [
+    [/(탈수\s*증세|호흡\s*곤란|비상\s*상황|응급\s*상황|의료\s*부스|의무실|구급|대피)/i, '의료부스·응급 대응 안내', null],
+    [/(주차장.*위치|주차.*위치|주차\s*가능|주차\s*공간)/i, '주차장 위치·이용 안내', ['주차', '교통', '기타']],
+    [/(주차\s*요금|주차비|무료\s*주차|유료\s*주차)/i, '주차 요금 안내', ['주차', '교통', '기타']],
+    [/(셔틀|순환버스).*(탑승|정류장|위치)/i, '셔틀버스 탑승 위치 안내', ['셔틀', '교통', '기타']],
+    [/(셔틀|순환버스)/i, '셔틀버스 운행 안내', ['셔틀', '교통', '기타']],
+    [/(대중교통|지하철|시내버스|버스|오시는\s*길)/i, '대중교통·오시는 길 안내', ['교통', '주차', '셔틀', '기타']],
+    [/(티켓부스|티켓\s*부스)/i, '티켓부스 운영·수령 안내', null],
+    [/(티켓\s*양도|대리\s*수령|대리수령|직계가족.*양도)/i, '티켓 양도·대리 수령 제한', null],
+    [/(예매처|예매\s*링크|티켓\s*링크|https?:\/\/)/i, '예매처 및 예매 링크', ['예매']],
+    [/(예매\s*오픈|예매\s*시작|판매\s*시작|접수\s*시작|사전\s*예약\s*기간)/i, '예매 오픈·접수 일정', ['예매']],
+    [/(실물\s*티켓|티켓\s*배송|우편\s*배송)/i, '실물 티켓·배송 안내', ['예매', '입장', '기타']],
+    [/(모바일\s*티켓|모바일티켓|QR\s*코드|바코드)/i, '모바일 티켓 확인 방법', null],
+    [/(예매\s*내역|예매\s*번호|예매\s*확인|마이페이지|입금\s*확인)/i, '예매 내역·확인 방법', ['예매']],
+    [/(1인당|매수\s*제한|몇\s*매|구매\s*제한)/i, '1인당 예매 매수 제한', ['예매', '기타']],
+    [/(현장\s*구매|현장\s*판매|잔여\s*수량|잔여\s*티켓)/i, '현장 티켓 구매 안내', null],
+    [/(티켓\s*가격|얼리버드|권종|\d[\d,]*\s*원)/i, '티켓 가격·권종 안내', ['예매']],
+    [/(지정석|좌석\s*번호|스탠딩)/i, '좌석·구역 안내', ['예매', '입장', '기타']],
+    [/(취소\s*수수료|환불|예매\s*취소|참가\s*취소|취소\s*및\s*변경)/i, '예매 취소·환불 기준', ['예매', '취소/변경', '기타']],
+    [/(재입장)/i, '재입장 가능 여부', null],
+    [/(가입|패스권|결제를\s*하면|결제\s*진행|예매가\s*완료)[\s\S]*(본인\s*명의|본인\s*인증|예매|결제)|(본인\s*명의|본인\s*인증)[\s\S]*(가입|패스권|결제|예매가\s*완료)/i, '예매 방법·본인 인증 안내', ['예매', '입장', '기타']],
+    [/(신분증|신분\s*확인|본인\s*확인|본인\s*인증|본인\s*명의)/i, '신분증·본인 확인 기준', null],
+    [/(할인\s*대상|증빙\s*서류|증빙서류)/i, '할인 대상 증빙서류 안내', null],
+    [/(관람\s*연령|무료\s*입장|미취학|어린이|보호자)/i, '관람 연령·무료 입장 기준', null],
+    [/(입장\s*팔찌|손목\s*밴드|손목밴드)/i, '입장 팔찌 수령·착용 안내', null],
+    [/(반입\s*금지|금지\s*물품|보안\s*검색|보안검색)/i, '반입 금지 물품·보안검색', null],
+    [/(반입\s*가능)/i, '반입 가능 물품 안내', null],
+    [/(취식|음식물|음료|주류)/i, '음식물 반입·취식 기준', null],
+    [/(반려\s*동물|애완\s*동물|반려견)/i, '반려동물 동반 여부', null],
+    [/(우천|우산|우비|기상\s*악화)/i, '우천 시 운영·우산 안내', null],
+    [/(촬영|사진|영상|생중계|삼각대)/i, '사진·영상 촬영 기준', null],
+    [/(물품\s*보관|보관소|캐비닛|짐\s*보관)/i, '물품보관소 이용 안내', null],
+    [/(분실물|습득물)/i, '분실물 보관·문의 안내', null],
+    [/(수유실)/i, '수유실 이용 안내', null],
+    [/(장애인|노약자|휠체어|목발|배리어프리)/i, '배리어프리·휠체어 안내', null],
+  ]
+  for (const [pattern, label, allowedCategories] of rules) {
+    if (allowedCategories && !allowedCategories.includes(cat)) continue
+    if (pattern.test(value)) return label
+  }
+  if (cat === '예매') return '예매·티켓 이용 안내'
+  if (cat === '취소/변경') return '취소 및 변경 안내'
+  return ''
+}
+
+function cleanEventInfoTitle(rawTitle, content, category) {
+  let title = String(rawTitle || '')
+    .replace(/^Q\s*\d*\s*[.:)]?\s*/i, '')
+    .replace(/^질문\s*[:.]\s*/i, '')
+    .replace(/^안내\s+(?=.+안내\s*$)/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (title.includes(' + ')) {
+    const [left] = title.split(/\s*\+\s*/)
+    if (left && (/[?？]/.test(left) || left.length <= 65)) {
+      title = left.trim()
+    }
+  }
+
+  const hadQuestionForm =
+    /[?？]/.test(title) ||
+    /(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|인가|한가|나요|까요|습니까|ㅂ니까|되나요|있나요|없나요|할까요|될까요|하나요|무엇인가요|어디인가요|언제인가요|얼마인가요)\s*(?:안내)?\s*[?？]?\s*$/i.test(title)
+
+  if (
+    title === '신분증·본인 확인 기준' &&
+    /(가입|패스권|결제를\s*하면|결제\s*진행|예매가\s*완료)/.test(content)
+  ) {
+    return '예매 방법·본인 인증 안내'
+  }
+
+  if (isGenericInfoTitle(title)) {
+    const contentTopic = deriveSpecificTopicFromText(content, category)
+    if (contentTopic) return contentTopic
+  }
+
+  if (hadQuestionForm) {
+    const matchedTopic = deriveSpecificTopicFromText(`${title} ${content}`, category)
+    if (matchedTopic) return matchedTopic
+  }
+
+  if (hadQuestionForm) {
+    title = title
+      .replace(/\s*안내\s*[?？]?\s*$/i, '')
+      .replace(/[?？]\s*$/g, '')
+      .trim()
+
+    if (/(?:가능한가요|가능할까요|가능합니까|가능하나요|되나요|될까요)\s*$/i.test(title)) {
+      title = title
+        .replace(/\s*(?:이|가)?\s*(?:가능한가요|가능할까요|가능합니까|가능하나요|되나요|될까요)\s*$/i, '')
+        .trim()
+      return title ? `${title} 가능 여부` : '이용 가능 여부'
+    }
+    if (/(?:필요한가요|필요하나요|있어야\s*하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:이|가)?\s*(?:필요한가요|필요하나요|있어야\s*하나요)\s*$/i, '').trim()
+      return title ? `${title} 필요 여부` : '준비물 안내'
+    }
+    if (/(?:있나요|있을까요|있습니까|없나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:이|가)?\s*(?:있나요|있을까요|있습니까|없나요)\s*$/i, '').trim()
+      return title ? `${title} 유무·안내` : '시설·이용 안내'
+    }
+    if (/(?:무엇인가요|뭐가\s*있나요|어떤\s*것이\s*있나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:무엇인가요|뭐가\s*있나요|어떤\s*것이\s*있나요)\s*$/i, '').trim()
+      return title ? `${title} 안내` : '상세 안내'
+    }
+    if (/(?:어디인가요|어디에\s*있나요|어디서\s*하나요|어디에\s*위치하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:어디인가요|어디에\s*있나요|어디서\s*하나요|어디에\s*위치하나요)\s*$/i, '').trim()
+      return title ? `${title} 위치 안내` : '위치 안내'
+    }
+    if (/(?:언제인가요|언제까지인가요|언제부터인가요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:언제인가요|언제까지인가요|언제부터인가요)\s*$/i, '').trim()
+      return title ? `${title} 일정·시간` : '일정·시간 안내'
+    }
+    if (/(?:얼마인가요|얼마나\s*하나요)\s*$/i.test(title)) {
+      title = title.replace(/\s*(?:은|는|이|가)?\s*(?:얼마인가요|얼마나\s*하나요)\s*$/i, '').trim()
+      return title ? `${title} 요금 안내` : '요금 안내'
+    }
+    if (/어떻게\s*(?:되나요|하나요|이용하나요|확인하나요|찾아가나요|가나요|받나요|수령하나요|신청하나요|구매하나요)\s*$/i.test(title)) {
+      const actionNoun = /확인/.test(title)
+        ? '확인 방법'
+        : /수령|받나요/.test(title)
+          ? '수령 방법'
+          : /신청/.test(title)
+            ? '신청 방법'
+            : /구매/.test(title)
+              ? '구매 방법'
+              : /찾아가|가나요/.test(title)
+                ? '찾아가는 방법'
+                : '이용 방법'
+      title = title
+        .replace(/\s*(?:은|는|을|를)?\s*어떻게\s*(?:되나요|하나요|이용하나요|확인하나요|찾아가나요|가나요|받나요|수령하나요|신청하나요|구매하나요)\s*$/i, '')
+        .trim()
+      return title ? `${title} ${actionNoun}` : actionNoun
+    }
+    if (/(?:언제|몇\s*시).{0,10}(?:시작|오픈|마감|종료|끝나)/i.test(title)) {
+      const cleaned = title
+        .replace(/\s*(?:은|는|이|가)?\s*(?:언제|몇\s*시(?:에|부터|까지)?)\s*/gi, ' ')
+        .replace(/\s*(?:시작하나요|시작되나요|오픈하나요|마감하나요|종료되나요|끝나나요)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (/마감|종료|끝나/.test(title)) return cleaned ? `${cleaned} 종료·마감 시간` : '종료·마감 시간'
+      return cleaned ? `${cleaned} 시작 시간` : '시작 시간 안내'
+    }
+    title = title
+      .replace(/(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|되나요|하나요|있나요|없나요|주나요|받나요|보나요|할까요|될까요|인가|한가|나요|까요|습니까|ㅂ니까)\s*$/i, '')
+      .trim()
+    return title ? `${title} 안내` : '상세 안내'
+  }
+
+  return title.replace(/[:：]+$/, '').trim() || '안내'
+}
+
+function buildShortSnippet(content, excludeTitle) {
+  const firstLine = String(content || '')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .find(Boolean) || ''
+  let snippet = firstLine
+    .replace(/^[-·•*※]\s*/, '')
+    .replace(/^(?:예매\s*확인|안내)\s*[:：-]?\s*/i, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[:：]+$/, '')
+    .trim()
+  if (!snippet) return ''
+  if (excludeTitle && snippet.startsWith(excludeTitle)) {
+    snippet = snippet.slice(excludeTitle.length).replace(/^[\s:：·-]+/, '').trim()
+  }
+  snippet = snippet.replace(/[:：]+$/, '').trim()
+  if (!snippet) return ''
+  const firstClause = snippet.split(/[.!?。]\s+/)[0].trim().replace(/[:：]+$/, '').trim()
+  const base = firstClause.length >= 4 ? firstClause : snippet
+  if (base.length <= 24) return base
+  const sliced = base.slice(0, 24)
+  const lastSpace = sliced.lastIndexOf(' ')
+  return `${(lastSpace >= 10 ? sliced.slice(0, lastSpace) : sliced).trim()}…`
+}
+
+function isCoreScheduleInfoItem(item) {
+  const category = String(item?.category || '').trim()
+  if (category !== '기타') return false
+  const title = String(item?.title || '')
+  if (/(물품\s*보관|보관소|수유실|의무실|의료|F\s*&\s*B|푸드|셔틀|주차)/i.test(title)) {
+    return false
+  }
+  return /(행사\s*일정|공연\s*시간|공연시간|라이브\s*공연|타임\s*테이블|타임테이블|프로그램\s*일정|페스티벌\s*운영\s*시간|페스티벌\s*운영시간|행사장\s*운영\s*시간|행사장\s*운영시간|운영\s*일정|개장\s*시간)/i.test(title)
+}
+
+function getEventInfoTabGroup(item) {
+  const cat = String(item?.category || '').trim()
+  const title = String(item?.displayTitle || item?.title || '').trim()
+  const content = String(item?.displayContent || item?.content || '').trim()
+  const combined = `${title} ${content}`
+
+  if (cat === '예매') return 'booking'
+  if (/(예매\s*방법|가입[\s\S]*패스권|패스권[\s\S]*결제|결제를\s*하면[\s\S]*예매가\s*완료|지정석\s*예매)/.test(combined)) {
+    return 'booking'
+  }
+  if (
+    cat === '취소/변경' &&
+    /(예매\s*취소|예매\s*완료|기존\s*티켓\s*취소|티켓\s*취소|날짜\s*변경|티켓.*환불|환불\s*수수료|취소\s*수수료|부분\s*취소|취소.*환불|환불\s*규정|환불\s*안내)/.test(combined) &&
+    !/(우천|기상\s*악화|행사\s*취소|공연\s*취소|일정\s*변경)/.test(title)
+  ) {
+    return 'booking'
+  }
+  if (cat === '주차' || cat === '교통' || cat === '셔틀') return 'transport'
+  if (cat === '입장' || cat === '취소/변경') return 'entry'
+  if (isCoreScheduleInfoItem(item)) return 'schedule'
+  return 'etc'
+}
+
+function getTopicMergeSpec(item) {
+  const tabGroup = getEventInfoTabGroup(item)
+  const title = String(item?.displayTitle || item?.title || '').trim()
+  const cat = String(item?.category || '').trim()
+
+  if (tabGroup === 'booking') {
+    if (/(예매\s*오픈|접수\s*일정|사전\s*예약)/.test(title)) {
+      return { key: 'booking:예매오픈', category: '예매', title: '예매 오픈·접수 일정' }
+    }
+    if (/(예매처|예매\s*링크)/.test(title)) {
+      return { key: 'booking:예매처', category: '예매', title: '예매처 및 예매 링크' }
+    }
+    if (/(티켓\s*가격|권종|지정석|좌석·구역)/.test(title)) {
+      return { key: 'booking:가격', category: '예매', title: '티켓 가격·좌석·권종 안내' }
+    }
+    if (/(티켓\s*양도|대리\s*수령)/.test(title)) {
+      return { key: 'booking:양도', category: '예매', title: '티켓 양도·대리 수령 제한' }
+    }
+    if (/(예매\s*취소|환불|날짜\s*변경|기존\s*티켓\s*취소)/.test(title) || /(예매\s*취소|날짜\s*변경|기존\s*티켓\s*취소)/.test(String(item?.content || ''))) {
+      return { key: 'booking:환불', category: '예매', title: '예매 취소·환불 기준' }
+    }
+    if (/(예매\s*방법|본인\s*인증)/.test(title)) {
+      return { key: 'booking:예매방법', category: '예매', title: '예매 방법·본인 인증 안내' }
+    }
+  }
+
+  if (tabGroup === 'entry') {
+    if (/(반입|보안검색|음식물|취식|캠핑\s*의자)/.test(title)) {
+      return { key: 'entry:반입물품', category: '입장', title: '반입 가능·금지 물품 안내' }
+    }
+    if (/(관객\s*입장|입장\s*시간|티켓부스)/.test(title)) {
+      return { key: 'entry:입장시간', category: '입장', title: '티켓부스·관객 입장 시간' }
+    }
+  }
+
+  if (tabGroup === 'transport') {
+    if (/(셔틀|순환버스)/.test(title) && !/장소·교통/.test(title)) {
+      return { key: 'transport:셔틀', category: '셔틀', title: '셔틀버스 운행·탑승 안내' }
+    }
+    if (cat === '주차' && /(주차|요금|위치)/.test(title)) {
+      return { key: 'transport:주차', category: '주차', title: '주차장 위치·요금 안내' }
+    }
+    if (cat === '교통' && /(대중교통|지하철|버스|오시는\s*길|교통)/.test(title)) {
+      return { key: 'transport:교통', category: '교통', title: '대중교통·오시는 길 안내' }
+    }
+  }
+
+  return {
+    key: `${tabGroup}:${title}`,
+    category: cat || '기타',
+    title,
+  }
+}
+
+function getInfoTokenSet(text) {
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .map((t) => t.replace(/(?:은|는|이|가|을|를|에|에서|의|로|으로|와|과|도|만)$/, ''))
+      .filter((t) => t.length >= 2)
+  )
+}
+
+function isNearDuplicateInfoLine(a, b) {
+  const rawA = String(a || '').trim()
+  const rawB = String(b || '').trim()
+  const keyA = normalizeInfoCompare(rawA)
+  const keyB = normalizeInfoCompare(rawB)
+  if (!keyA || !keyB) return false
+  if (keyA === keyB) return true
+
+  // Do not merge lines with different route directions (e.g. 문산역 -> 행사장 vs 행사장 -> 문산역)
+  const routeA = rawA.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/)
+  const routeB = rawB.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/)
+  if (routeA && routeB && (routeA[1] !== routeB[1] || routeA[2] !== routeB[2])) {
+    return false
+  }
+
+  const shorter = keyA.length <= keyB.length ? keyA : keyB
+  const longer = keyA.length > keyB.length ? keyA : keyB
+  if (shorter.length >= 16 && longer.includes(shorter)) return true
+  if (shorter.length >= 26 && keyA.slice(0, 24) === keyB.slice(0, 24)) return true
+
+  const tokensA = getInfoTokenSet(rawA)
+  const tokensB = getInfoTokenSet(rawB)
+  const smallTokens = tokensA.size <= tokensB.size ? tokensA : tokensB
+  const largeTokens = tokensA.size > tokensB.size ? tokensA : tokensB
+  if (smallTokens.size >= 4) {
+    let overlap = 0
+    for (const token of smallTokens) {
+      if (largeTokens.has(token)) overlap += 1
+    }
+    if (overlap / smallTokens.size >= 0.62) return true
+  }
+  return false
+}
+
+function getInfoLinePriority(line) {
+  const text = String(line || '').trim()
+  if (!text) return 3
+  const isSecondary =
+    /(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너|대리\s*예매.*불가|타인\s*명의.*불가)/.test(text)
+  if (isSecondary) return 3
+
+  const isTopCore =
+    /https?:\/\//i.test(text) ||
+    /^(?:운행\s*기간|운영\s*시간|운영\s*일정|예매처|예매\s*오픈|접수\s*일정|티켓\s*가격|성인|초등학생|중고등학생|무료입장|지정석)/.test(text)
+  if (isTopCore) return 0
+
+  const isCoreDetail =
+    /^(?:셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|입차\s*기준|장애인·국가유공자|티켓부스|관객\s*입장|단,\s*휠체어|반입\s*가능|좌식\s*의자|베리어프리존|재사용\s*용기|다회용기|아래\s*음식에\s*한하여)/.test(text) ||
+    (/(?:매시\s*\d|배차|\d{1,2}:\d{2}|\d[\d,]*\s*원)/.test(text) && !/(?:임진강역|불가|금지|제한|단속)/.test(text))
+  if (isCoreDetail) return 1
+
+  return 2
+}
+
+function isInfoSectionHeader(line) {
+  const text = String(line || '').trim()
+  return (
+    /^(?:위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|셔틀\s*탑승\s*가능\s*역|도보\s*이동\s*가능\s*역|아래\s*음식에\s*한하여\s*반입\s*가능합니다)\s*(?:[:：]|$)/.test(text) ||
+    /^(?:문산역|운정중앙역)\s*배차/.test(text)
+  )
+}
+
+function isAttachedToPreviousSection(prevLine, currLine) {
+  const prev = String(prevLine || '').trim()
+  const curr = String(currLine || '').trim()
+  if (!prev || !curr) return false
+  if (getInfoLinePriority(curr) === 3 || isInfoSectionHeader(curr)) return false
+
+  if (/^(?:위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품)\s*[:：]/.test(prev)) {
+    return !/^(?:관람\s*시|캠핑\s*의자|행사장\s*입장|주류를|베리어프리존|재사용\s*용기|단,\s*휠체어|카트,)/.test(curr)
+  }
+  if (/^유료\s*주차장\s*[:：]/.test(prev)) {
+    return /^(?:입차\s*기준|장애인·국가유공자)/.test(curr)
+  }
+  if (/^(?:문산역|운정중앙역)\s*배차/.test(prev)) {
+    return /→/.test(curr) && !/임진강역/.test(curr)
+  }
+  if (/^도보\s*이동\s*가능\s*역\s*[:：]/.test(prev)) {
+    return /임진강역/.test(curr)
+  }
+  if (/^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(prev)) {
+    return /^(?:문산역|운정중앙역)\s*\(/.test(curr)
+  }
+  if (/아래\s*음식에\s*한하여\s*반입\s*가능합니다/.test(prev)) {
+    return /^(?:다회용기|재사용\s*용기|견과류|이유식|미개봉)/.test(curr)
+  }
+  return false
+}
+
+function mergeEventInfoContents(contents) {
+  const lines = []
+  for (const raw of contents) {
+    const splitLines = String(raw || '')
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    for (const line of splitLines) {
+      if (!normalizeInfoCompare(line)) continue
+      const dupIdx = lines.findIndex((existing) => isNearDuplicateInfoLine(existing, line))
+      if (dupIdx >= 0) {
+        if (line.length > lines[dupIdx].length) {
+          lines[dupIdx] = line
+        }
+        continue
+      }
+      lines.push(line)
+    }
+  }
+
+  // Remove redundant generic shuttle intro when concrete shuttle schedule/stops already exist
+  const hasConcreteShuttle = lines.some((l) => /(?:운행\s*기간|배차|셔틀\s*탑승\s*가능\s*역)/.test(l))
+  const filtered = hasConcreteShuttle && lines.length >= 3
+    ? lines.filter((l) => !/을\s*순환하는\s*무료\s*셔틀버스가\s*운행됩니다\.?$/.test(l))
+    : lines
+
+  // Ensure stray shuttle stop line (e.g. 운정중앙역(GTX-A) — 1번 출구에서 약 80m) stays right after 셔틀 탑승 가능 역
+  const shuttleStopIdx = filtered.findIndex((l) => /^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(l))
+  if (shuttleStopIdx >= 0) {
+    const unjeongStopIdx = filtered.findIndex((l, idx) => idx !== shuttleStopIdx && /^운정중앙역\s*\(GTX-A\)\s*—/.test(l))
+    if (unjeongStopIdx >= 0 && unjeongStopIdx !== shuttleStopIdx + 1) {
+      const [stopLine] = filtered.splice(unjeongStopIdx, 1)
+      const targetIdx = filtered.findIndex((l) => /^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(l)) + 1
+      filtered.splice(targetIdx, 0, stopLine)
+    }
+  }
+
+  // Group lines into logical sections so sub-items stay attached to their section header
+  const sections = []
+  for (const line of filtered) {
+    const currentSection = sections[sections.length - 1]
+    if (currentSection && isAttachedToPreviousSection(currentSection.lines[0], line)) {
+      currentSection.lines.push(line)
+    } else if (currentSection && isAttachedToPreviousSection(currentSection.lines[currentSection.lines.length - 1], line)) {
+      currentSection.lines.push(line)
+    } else {
+      sections.push({
+        priority: getInfoLinePriority(line),
+        index: sections.length,
+        lines: [line],
+      })
+    }
+  }
+
+  return sections
+    .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+    .flatMap((section) => section.lines)
+    .join('\n')
+}
+
+function prepareEventInfoItems(rawItems) {
+  if (!Array.isArray(rawItems) || !rawItems.length) return []
+  const cleaned = rawItems
+    .map((item) => {
+      const content = cleanEventInfoContent(item.content)
+      if (isNoiseEventInfoItem(item.title, content)) return null
+      const displayTitle = cleanEventInfoTitle(item.title, content, item.category)
+      return {
+        ...item,
+        content,
+        displayTitle,
+        _contentKey: normalizeInfoCompare(content),
+      }
+    })
+    .filter(Boolean)
+
+  // 1) 동일/포함 중복 내용 제거
+  const deduped = []
+  for (const item of cleaned) {
+    const existingIdx = deduped.findIndex((kept) => {
+      if (getEventInfoTabGroup(kept) !== getEventInfoTabGroup(item)) return false
+      if (!kept._contentKey || !item._contentKey) return false
+      if (kept._contentKey === item._contentKey) return true
+      const shorter = kept._contentKey.length <= item._contentKey.length ? kept._contentKey : item._contentKey
+      const longer = kept._contentKey.length > item._contentKey.length ? kept._contentKey : item._contentKey
+      if (shorter.length >= 20 && longer.includes(shorter)) {
+        return true
+      }
+      return false
+    })
+    if (existingIdx >= 0) {
+      if (item.content.length > deduped[existingIdx].content.length) {
+        deduped[existingIdx] = item
+      }
+      continue
+    }
+    deduped.push(item)
+  }
+
+  // 2) 같은 주제(셔틀 탑승+운행, 주차 위치+요금, 동일 제목 등) 항목을 하나로 통합
+  const mergedMap = new Map()
+  for (const item of deduped) {
+    const spec = getTopicMergeSpec(item)
+    const existing = mergedMap.get(spec.key)
+    if (!existing) {
+      mergedMap.set(spec.key, {
+        ...item,
+        category: spec.category,
+        displayTitle: spec.title,
+        mergedIds: [item.id],
+        _contents: [item.content],
+      })
+    } else {
+      existing._contents.push(item.content)
+      existing.mergedIds.push(item.id)
+      if (!existing.source_url && item.source_url) {
+        existing.source_url = item.source_url
+      }
+    }
+  }
+
+  const cardPriority = (entry) => {
+    const title = String(entry?.displayTitle || entry?.title || '')
+    if (/예매처|예매\s*링크/.test(title)) return 0
+    if (/예매\s*오픈|접수\s*일정/.test(title)) return 1
+    if (/티켓\s*가격|권종|좌석/.test(title)) return 2
+    if (/예매\s*방법|본인\s*인증/.test(title)) return 3
+    if (/1인당|매수\s*제한/.test(title)) return 4
+    if (/양도|대리\s*수령/.test(title)) return 6
+    if (/취소|환불/.test(title)) return 7
+    if (/셔틀|주차/.test(title)) return 1
+    if (/대중교통|오시는\s*길/.test(title)) return 2
+    if (/티켓부스|입장\s*시간/.test(title)) return 1
+    if (/반입/.test(title)) return 5
+    return 4
+  }
+
+  return [...mergedMap.values()]
+    .map((entry) => ({
+      ...entry,
+      content: mergeEventInfoContents(entry._contents),
+    }))
+    .sort((a, b) => cardPriority(a) - cardPriority(b))
+}
+
+function splitReadableInfoBlocks(text) {
+  const normalized = String(text || '').replace(/\r\n/g, '\n').trim()
+  if (!normalized) return []
+  const rawLines = normalized
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const blocks = []
+  for (const line of rawLines) {
+    const preSplit = line
+      .replace(/\s+(?=[※▶•●])/g, '\n')
+      .replace(/(?<=[.!?。)\d])\s+(?=\d{1,2}\.\s)/g, '\n')
+      .replace(/(?<=[.!?。)]|출발|도착)\s+(?=(?:[가-힣A-Za-z0-9()]+역|행사장)\s*→\s*(?:[가-힣A-Za-z0-9()]+역|행사장)(?:\s*[:：]|\s+매시|\s+\())/g, '\n')
+      .replace(/(?<=[.!?。)])\s+(?=(?:주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내|준비물|문의)\s*[:：])/g, '\n')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    for (const chunk of preSplit) {
+      if (chunk.length > 75) {
+        const sentences = chunk
+          .replace(/(?<=[^0-9][.!?。])\s+(?=단,\s)/g, '\n')
+          .split(/(?<=[^0-9][.!?。])\s+|\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (sentences.length >= 2) {
+          blocks.push(...sentences.filter((s) => !/[?？]\s*$/.test(s)))
+          continue
+        }
+      }
+      if (!/[?？]\s*$/.test(chunk)) {
+        blocks.push(chunk)
+      }
+    }
+  }
+  return blocks
+}
+
+function buildStructuredInfoBlocks(text) {
+  const blocks = splitReadableInfoBlocks(text)
+  const structured = []
+  let activeHeader = ''
+  for (const block of blocks) {
+    if (isInfoSectionHeader(block)) {
+      activeHeader = block
+      structured.push({ text: block, isSubItem: false })
+      continue
+    }
+    if (activeHeader && isAttachedToPreviousSection(activeHeader, block)) {
+      structured.push({ text: block, isSubItem: true })
+      continue
+    }
+    activeHeader = ''
+    structured.push({ text: block, isSubItem: false })
+  }
+  return structured
+}
+
+function renderTextWithTimeAndLinks(text) {
+  const str = String(text || '')
+  const parts = str.split(/(https?:\/\/[^\s)<>]+|\b\d{1,2}:\d{2}(?:\s*[~–—-]\s*\d{1,2}:\d{2})?)/gi)
+  return parts.map((part, idx) => {
+    if (!part) return null
+    if (/^https?:\/\//i.test(part)) {
+      const cleanUrl = part.replace(/[.,;]+$/, '')
+      const trailing = part.slice(cleanUrl.length)
+      return (
+        <span key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="reference-link inline-external-link"
+          >
+            {cleanUrl} ↗
+          </a>
+          {trailing}
+        </span>
+      )
+    }
+    if (/^\d{1,2}:\d{2}(?:\s*[~–—-]\s*\d{1,2}:\d{2})?$/.test(part)) {
+      return (
+        <strong key={idx} className="event-info-time-strong">
+          {part}
+        </strong>
+      )
+    }
+    return part
+  })
+}
+
+function renderFormattedInfoLine(line) {
+  const cleanLine = String(line || '').replace(/^[-·•●]\s*/, '').trim()
+  const labelMatch = cleanLine.match(/^([^:：\n]{2,22})\s*[:：]\s*(.+)$/)
+  if (
+    labelMatch &&
+    !/^https?$/i.test(labelMatch[1]) &&
+    !/(?:^|\s)\d{1,2}$/.test(labelMatch[1].trim())
+  ) {
+    return (
+      <>
+        <strong className="event-info-line-label">{labelMatch[1]}</strong>
+        <span>{renderTextWithTimeAndLinks(labelMatch[2])}</span>
+      </>
+    )
+  }
+  return renderTextWithTimeAndLinks(cleanLine)
+}
+
+function renderContentWithLinks(text) {
+  const str = String(text || '')
+  const parts = str.split(/(https?:\/\/[^\s)<>]+)/gi)
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//i.test(part)) {
+      const cleanUrl = part.replace(/[.,;]+$/, '')
+      const trailing = part.slice(cleanUrl.length)
+      return (
+        <span key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="reference-link inline-external-link"
+          >
+            {cleanUrl} ↗
+          </a>
+          {trailing}
+        </span>
+      )
+    }
+    return part
+  })
 }
 
 const EMPTY_REQUEST_FORM = {
@@ -165,10 +950,34 @@ function App() {
 
   const [page, setPage] = useState('calendar')
   const [infoSection, setInfoSection] = useState('home')
+  const [archiveTab, setArchiveTab] = useState('recap')
+  const [archiveYear, setArchiveYear] = useState('all')
+  const [archiveSearch, setArchiveSearch] = useState('')
+  const [showAllTopSongs, setShowAllTopSongs] = useState(false)
+  const [focusedArchiveScheduleId, setFocusedArchiveScheduleId] = useState(null)
+  const [archiveAddScheduleId, setArchiveAddScheduleId] = useState('')
+  const [editingSetlistSchedule, setEditingSetlistSchedule] = useState(null)
+  const [setlistDraft, setSetlistDraft] = useState('')
+  const [setlistSaving, setSetlistSaving] = useState(false)
   const [guideImages, setGuideImages] = useState([])
   const [guideLoading, setGuideLoading] = useState(false)
   const [guideMessage, setGuideMessage] = useState('')
   const [guideUploading, setGuideUploading] = useState(false)
+
+  // 일정별 공식 정보 및 관리자 수집 후보 검토
+  const [eventInfoItems, setEventInfoItems] = useState([])
+  const [eventInfoLoading, setEventInfoLoading] = useState(false)
+  const [detailTab, setDetailTab] = useState('basic')
+  const [eventInfoSearch, setEventInfoSearch] = useState('')
+  const [eventInfoCategoryFilter, setEventInfoCategoryFilter] = useState('전체')
+  const [expandedInfoIds, setExpandedInfoIds] = useState({})
+  const detailSheetRef = useRef(null)
+  const [eventReviewRuns, setEventReviewRuns] = useState([])
+  const [eventReviewItems, setEventReviewItems] = useState([])
+  const [eventReviewDecisions, setEventReviewDecisions] = useState([])
+  const [eventReviewLoading, setEventReviewLoading] = useState(false)
+  const [eventReviewMessage, setEventReviewMessage] = useState('')
+  const [eventReviewDrafts, setEventReviewDrafts] = useState({})
   const [calendarView, setCalendarView] = useState('month')
 
   const [calendarCursor, setCalendarCursor] = useState(
@@ -461,6 +1270,18 @@ function App() {
   }, [isAdmin])
 
   useEffect(() => {
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
+    loadEventInfoItems(selectedSchedule?.id)
+  }, [selectedSchedule?.id])
+
+  useEffect(() => {
+    if (page === 'event-review' && isAdmin) loadEventReviewQueue()
+  }, [page, isAdmin])
+
+  useEffect(() => {
     if (
       page !== 'calendar' ||
       calendarView !== 'week'
@@ -515,6 +1336,552 @@ function App() {
     }
 
     setProfile(data)
+  }
+
+  async function loadEventInfoItems(scheduleId) {
+    if (!scheduleId) {
+      setEventInfoItems([])
+      return
+    }
+    setEventInfoLoading(true)
+    const { data, error } = await supabase
+      .from('event_info_items')
+      .select('id, category, title, content, source_url, collected_at, review_status')
+      .eq('schedule_id', scheduleId)
+      .or('review_status.eq.approved,review_status.eq.pending,review_status.is.null')
+      .order('collected_at', { ascending: false })
+    if (error) {
+      console.error('일정 정보 불러오기 실패:', error)
+      setEventInfoItems([])
+    } else {
+      setEventInfoItems(data || [])
+    }
+    setEventInfoLoading(false)
+  }
+
+  const preparedEventInfoItems = useMemo(
+    () => prepareEventInfoItems(eventInfoItems),
+    [eventInfoItems]
+  )
+
+  const groupedEventInfo = useMemo(() => {
+    const groups = {
+      schedule: [],
+      booking: [],
+      transport: [],
+      entry: [],
+      etc: [],
+    }
+    preparedEventInfoItems.forEach((item) => {
+      const groupKey = getEventInfoTabGroup(item)
+      if (groups[groupKey]) groups[groupKey].push(item)
+      else groups.etc.push(item)
+    })
+    return groups
+  }, [preparedEventInfoItems])
+
+  const visibleDetailTabs = useMemo(() => {
+    return DETAIL_TAB_CONFIG.filter((tab) => {
+      if (tab.key === 'basic') return true
+      return (groupedEventInfo[tab.key] || []).length > 0
+    })
+  }, [groupedEventInfo])
+
+  const activeDetailTab = visibleDetailTabs.some((tab) => tab.key === detailTab)
+    ? detailTab
+    : 'basic'
+
+  const activeTabConfig = DETAIL_TAB_CONFIG.find((tab) => tab.key === activeDetailTab) || DETAIL_TAB_CONFIG[0]
+
+  function handleDetailTabChange(nextTabKey) {
+    setDetailTab(nextTabKey)
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
+    if (detailSheetRef.current) {
+      detailSheetRef.current.scrollTop = 0
+    }
+  }
+
+  function renderEventInfoPanel(items, tabConfig, options = {}) {
+    if (!items.length) return null
+    const { headingTitle = '', showTabHint = false, compactThreshold = 4 } = options
+    const totalCount = items.length
+    const useAccordion = totalCount >= compactThreshold
+    const showSearch = totalCount >= 6
+
+    const categoryCounts = items.reduce((acc, item) => {
+      const cat = String(item?.category || '기타').trim() || '기타'
+      acc[cat] = (acc[cat] || 0) + 1
+      return acc
+    }, {})
+
+    const orderedCategories = [
+      ...tabConfig.categories.filter((cat) => categoryCounts[cat] > 0),
+      ...Object.keys(categoryCounts).filter((cat) => !tabConfig.categories.includes(cat)),
+    ]
+
+    const showCategoryFilters = orderedCategories.length > 1
+    const activeCategoryFilter =
+      showCategoryFilters && orderedCategories.includes(eventInfoCategoryFilter)
+        ? eventInfoCategoryFilter
+        : '전체'
+
+    const query = showSearch ? eventInfoSearch.trim().toLowerCase() : ''
+    const filteredItems = items.filter((item) => {
+      const cat = String(item?.category || '기타').trim() || '기타'
+      if (activeCategoryFilter !== '전체' && cat !== activeCategoryFilter) {
+        return false
+      }
+      if (!query) return true
+      const title = String(item?.displayTitle || item?.title || '').toLowerCase()
+      const content = String(item?.content || '').toLowerCase()
+      return (
+        title.includes(query) ||
+        content.includes(query) ||
+        cat.toLowerCase().includes(query)
+      )
+    })
+
+    const isItemExpanded = (itemId) => {
+      if (!useAccordion) {
+        return expandedInfoIds[itemId] ?? true
+      }
+      return Boolean(expandedInfoIds[itemId])
+    }
+
+    const allFilteredExpanded =
+      useAccordion &&
+      filteredItems.length > 0 &&
+      filteredItems.every((item) => Boolean(expandedInfoIds[item.id]))
+
+    const toggleExpandAll = () => {
+      const targetValue = !allFilteredExpanded
+      setExpandedInfoIds((prev) => {
+        const next = { ...prev }
+        filteredItems.forEach((item) => {
+          next[item.id] = targetValue
+        })
+        return next
+      })
+    }
+
+    const toggleSingleItem = (itemId) => {
+      setExpandedInfoIds((prev) => ({
+        ...prev,
+        [itemId]: !(useAccordion ? Boolean(prev[itemId]) : (prev[itemId] ?? true)),
+      }))
+    }
+
+    const isFiltered = Boolean(query) || activeCategoryFilter !== '전체'
+
+    return (
+      <section className="event-info-section">
+        {headingTitle && (
+          <div className="event-info-section-head">
+            <strong>{headingTitle}</strong>
+            <span>{totalCount}건</span>
+          </div>
+        )}
+
+        {showTabHint && tabConfig.hint && (
+          <p className="event-info-tab-hint">{tabConfig.hint}</p>
+        )}
+
+        {(showSearch || showCategoryFilters) && (
+          <div className="event-info-filter-box">
+            {showSearch && (
+              <div className="event-info-search-wrap">
+                <input
+                  type="text"
+                  className="event-info-search-input"
+                  value={eventInfoSearch}
+                  onChange={(e) => setEventInfoSearch(e.target.value)}
+                  placeholder="제목·내용·카테고리 검색"
+                  aria-label={`${tabConfig.label} 안내 검색`}
+                />
+                {eventInfoSearch && (
+                  <button
+                    type="button"
+                    className="event-info-search-clear"
+                    onClick={() => setEventInfoSearch('')}
+                    aria-label="검색어 지우기"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showCategoryFilters && (
+              <div className="event-info-category-chips" role="group" aria-label="카테고리 필터">
+                <button
+                  type="button"
+                  className={activeCategoryFilter === '전체' ? 'event-info-chip active' : 'event-info-chip'}
+                  onClick={() => setEventInfoCategoryFilter('전체')}
+                >
+                  전체 {totalCount}
+                </button>
+                {orderedCategories.map((cat) => (
+                  <button
+                    type="button"
+                    key={cat}
+                    className={activeCategoryFilter === cat ? 'event-info-chip active' : 'event-info-chip'}
+                    onClick={() => setEventInfoCategoryFilter(cat)}
+                  >
+                    {cat} {categoryCounts[cat]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {useAccordion && (
+          <div className="event-info-toolbar">
+            <span className="event-info-count">
+              {isFiltered
+                ? `${filteredItems.length} / ${totalCount}개 표시`
+                : `총 ${totalCount}개 안내`}
+            </span>
+            <button
+              type="button"
+              className="event-info-toggle-all"
+              onClick={toggleExpandAll}
+              disabled={filteredItems.length === 0}
+            >
+              {allFilteredExpanded ? '전체 접기' : '전체 펼치기'}
+            </button>
+          </div>
+        )}
+
+        {filteredItems.length === 0 ? (
+          <div className="event-info-empty-filter">
+            <p>검색 조건과 일치하는 안내가 없습니다.</p>
+            <button
+              type="button"
+              className="event-info-reset-filter"
+              onClick={() => {
+                setEventInfoSearch('')
+                setEventInfoCategoryFilter('전체')
+              }}
+            >
+              필터 초기화
+            </button>
+          </div>
+        ) : (
+          <div className="event-info-card-list">
+            {filteredItems.map((item) => {
+              const expanded = isItemExpanded(item.id)
+              return (
+                <article
+                  key={item.id}
+                  className={expanded ? 'event-info-card is-expanded' : 'event-info-card'}
+                >
+                  <button
+                    type="button"
+                    className="event-info-card-header"
+                    onClick={() => toggleSingleItem(item.id)}
+                    aria-expanded={expanded}
+                  >
+                    <div className="event-info-card-heading">
+                      <span className="event-info-category-badge">{item.category}</span>
+                      <strong className="event-info-card-title">{item.displayTitle || item.title}</strong>
+                    </div>
+                    <span className="event-info-card-chevron" aria-hidden="true">
+                      {expanded ? '▴' : '▾'}
+                    </span>
+                  </button>
+
+                  {expanded && (() => {
+                    const blocks = buildStructuredInfoBlocks(item.content)
+                    const useBullets = blocks.length >= 2
+                    return (
+                      <div className="event-info-card-body">
+                        <div className="event-info-block-list">
+                          {blocks.map((block, bIdx) => (
+                            <div
+                              key={bIdx}
+                              className={
+                                block.isSubItem
+                                  ? 'event-info-block-item is-subitem'
+                                  : useBullets
+                                    ? 'event-info-block-item has-bullet'
+                                    : 'event-info-block-item'
+                              }
+                            >
+                              {block.isSubItem ? (
+                                <span className="event-info-sub-dash" aria-hidden="true">–</span>
+                              ) : (
+                                useBullets && <span className="event-info-block-dot" aria-hidden="true">•</span>
+                              )}
+                              <div className="event-info-block-text">{renderFormattedInfoLine(block.text)}</div>
+                            </div>
+                          ))}
+                        </div>
+                        {(item.source_url || isAdmin) && (
+                          <div className="event-info-card-footer">
+                            {item.source_url ? (
+                              <a
+                                href={item.source_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="reference-link event-info-source-link"
+                              >
+                                출처 확인 ↗
+                              </a>
+                            ) : <span />}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="event-info-hide-button"
+                                onClick={() => hideEventInfoItemFromDetail(item)}
+                              >
+                                이 항목 숨기기
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  async function loadEventReviewQueue() {
+    if (!isAdmin) return
+    setEventReviewLoading(true)
+    setEventReviewMessage('')
+    const { data: pendingItems, error: pendingItemsError } = await supabase
+      .from('event_info_items')
+      .select('id, schedule_id, source_id, category, title, content, source_url, collected_at, review_status')
+      .eq('review_status', 'pending')
+      .order('collected_at', { ascending: false })
+      .limit(200)
+    if (pendingItemsError) {
+      console.error('기존 대기 정보 불러오기 실패:', pendingItemsError)
+      setEventReviewItems([])
+      setEventReviewMessage('기존 대기 항목을 불러오지 못했습니다. 검토용 SQL 적용 여부를 확인해주세요.')
+    } else {
+      setEventReviewItems(pendingItems || [])
+    }
+    const { data: runs, error: runsError } = await supabase
+      .from('event_collection_runs')
+      .select('id, started_at, status, candidate_previews')
+      .not('candidate_previews', 'is', null)
+      .order('started_at', { ascending: false })
+      .limit(30)
+    if (runsError) {
+      console.error('수집 후보 불러오기 실패:', runsError)
+      setEventReviewMessage('수집 후보를 불러오지 못했습니다. SQL 적용 여부와 관리자 권한을 확인해주세요.')
+      setEventReviewRuns([])
+      setEventReviewLoading(false)
+      return
+    }
+    const validRuns = (runs || []).filter((run) => Array.isArray(run.candidate_previews) && run.candidate_previews.length)
+    setEventReviewRuns(validRuns)
+    const runIds = validRuns.map((run) => run.id)
+    if (runIds.length) {
+      const { data: decisions, error: decisionsError } = await supabase
+        .from('event_info_review_decisions')
+        .select('run_id, candidate_key, review_status')
+        .in('run_id', runIds)
+      if (decisionsError) {
+        console.error('검토 상태 불러오기 실패:', decisionsError)
+        setEventReviewMessage('검토 상태를 불러오지 못했습니다. SQL 적용 여부를 확인해주세요.')
+        setEventReviewDecisions([])
+      } else {
+        setEventReviewDecisions(decisions || [])
+      }
+    } else {
+      setEventReviewDecisions([])
+    }
+    setEventReviewLoading(false)
+  }
+
+  function updateEventReviewDraft(candidate, field, value) {
+    const key = candidate.candidate_key
+    setEventReviewDrafts((previous) => ({
+      ...previous,
+      [key]: { ...(previous[key] || candidate), [field]: value },
+    }))
+  }
+
+  async function reviewEventInfoCandidate(run, candidate, action) {
+    if (!isAdmin) return
+    const draft = eventReviewDrafts[candidate.candidate_key] || candidate
+    if (action === 'approve' && (!String(draft.title || '').trim() || !String(draft.content || '').trim())) {
+      setEventReviewMessage('제목과 내용을 입력해주세요.')
+      return
+    }
+    const actionLabel = action === 'approve' ? '승인' : '제외'
+    if (!window.confirm(`이 수집 후보를 ${actionLabel} 처리할까요?`)) return
+    setEventReviewMessage('처리 중…')
+    const { data, error } = await supabase.rpc('admin_review_event_info_candidate', {
+      p_run_id: run.id,
+      p_candidate_key: candidate.candidate_key,
+      p_action: action,
+      p_schedule_id: candidate.schedule_id,
+      p_source_id: candidate.source_id,
+      p_category: draft.category || candidate.category,
+      p_title: String(draft.title || '').trim(),
+      p_content: String(draft.content || '').trim(),
+      p_source_url: candidate.source_url,
+    })
+    if (error) {
+      console.error('수집 후보 검토 실패:', error)
+      setEventReviewMessage(`처리하지 못했습니다: ${error.message}`)
+      return
+    }
+    setEventReviewMessage(action === 'approve' ? '승인했습니다. 해당 일정 상세 화면에 정보가 표시됩니다.' : '후보를 제외했습니다.')
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id === candidate.schedule_id) await loadEventInfoItems(candidate.schedule_id)
+  }
+
+  async function reviewExistingEventInfoItem(item, action) {
+    if (!isAdmin) return
+    const draft = eventReviewDrafts[`existing-${item.id}`] || item
+    if (action === 'approve' && (!String(draft.title || '').trim() || !String(draft.content || '').trim())) {
+      setEventReviewMessage('제목과 내용을 입력해주세요.')
+      return
+    }
+    const actionLabel = action === 'approve' ? '승인' : '제외'
+    if (!window.confirm(`이 기존 항목을 ${actionLabel} 처리할까요?`)) return
+    setEventReviewMessage('처리 중…')
+    const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+      p_item_id: item.id,
+      p_action: action,
+      p_category: String(draft.category || item.category || '기타').trim(),
+      p_title: String(draft.title || '').trim(),
+      p_content: String(draft.content || '').trim(),
+      p_source_url: draft.source_url || item.source_url || null,
+    })
+    if (error) {
+      console.error('기존 일정 정보 검토 실패:', error)
+      setEventReviewMessage(`처리하지 못했습니다: ${error.message}`)
+      return
+    }
+    setEventReviewMessage(action === 'approve' ? '기존 항목을 승인했습니다.' : '기존 항목을 제외했습니다.')
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id === item.schedule_id) await loadEventInfoItems(item.schedule_id)
+  }
+
+  async function hideEventInfoItemFromDetail(item) {
+    if (!isAdmin || !item?.id) return
+    const targetIds = Array.isArray(item.mergedIds) && item.mergedIds.length ? item.mergedIds : [item.id]
+    const confirmMsg =
+      targetIds.length > 1
+        ? `합쳐진 ${targetIds.length}개 원본 항목을 모두 상세 화면에서 숨길까요?`
+        : '이 안내 항목을 상세 화면에서 숨길까요?'
+    if (!window.confirm(confirmMsg)) return
+    for (const targetId of targetIds) {
+      const original = eventInfoItems.find((entry) => entry.id === targetId) || item
+      const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+        p_item_id: targetId,
+        p_action: 'reject',
+        p_category: String(original.category || '기타').trim(),
+        p_title: String(original.title || '').trim(),
+        p_content: String(original.content || '').trim(),
+        p_source_url: original.source_url || null,
+      })
+      if (error) {
+        console.error('일정 정보 숨김 실패:', error)
+        alert(`숨김 처리하지 못했습니다: ${error.message}`)
+        return
+      }
+    }
+    const hiddenSet = new Set(targetIds)
+    setEventInfoItems((prev) => prev.filter((entry) => !hiddenSet.has(entry.id)))
+  }
+
+  async function approveAllExistingEventInfoItems() {
+    if (!isAdmin || !eventReviewItems.length) return
+    if (!window.confirm(`대기 중인 ${eventReviewItems.length}건의 항목을 한 번에 모두 승인할까요?`)) return
+    setEventReviewMessage(`일괄 승인 처리 중… (0/${eventReviewItems.length})`)
+    let successCount = 0
+    let failCount = 0
+    for (const item of eventReviewItems) {
+      const draft = eventReviewDrafts[`existing-${item.id}`] || item
+      const title = String(draft.title || '').trim()
+      const content = String(draft.content || '').trim()
+      if (!title || !content) {
+        failCount += 1
+        continue
+      }
+      const { error } = await supabase.rpc('admin_review_existing_event_info_item', {
+        p_item_id: item.id,
+        p_action: 'approve',
+        p_category: String(draft.category || item.category || '기타').trim(),
+        p_title: title,
+        p_content: content,
+        p_source_url: draft.source_url || item.source_url || null,
+      })
+      if (error) {
+        failCount += 1
+      } else {
+        successCount += 1
+      }
+      setEventReviewMessage(`일괄 승인 처리 중… (${successCount + failCount}/${eventReviewItems.length})`)
+    }
+    setEventReviewMessage(
+      failCount > 0
+        ? `${successCount}건 승인 완료, ${failCount}건 실패했습니다.`
+        : `${successCount}건을 한 번에 승인했습니다.`
+    )
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id) await loadEventInfoItems(selectedSchedule.id)
+  }
+
+  async function approveAllRunCandidates(run, candidates) {
+    if (!isAdmin) return
+    const targets = candidates.filter((candidate) => candidate.decision !== 'duplicate')
+    if (!targets.length) {
+      setEventReviewMessage('승인할 수 있는 신규 후보가 없습니다.')
+      return
+    }
+    if (!window.confirm(`중복을 제외한 ${targets.length}건의 수집 후보를 한 번에 모두 승인할까요?`)) return
+    setEventReviewMessage(`일괄 승인 처리 중… (0/${targets.length})`)
+    let successCount = 0
+    let failCount = 0
+    for (const candidate of targets) {
+      const draft = eventReviewDrafts[candidate.candidate_key] || candidate
+      const title = String(draft.title || '').trim()
+      const content = String(draft.content || '').trim()
+      if (!title || !content) {
+        failCount += 1
+        continue
+      }
+      const { error } = await supabase.rpc('admin_review_event_info_candidate', {
+        p_run_id: run.id,
+        p_candidate_key: candidate.candidate_key,
+        p_action: 'approve',
+        p_schedule_id: candidate.schedule_id,
+        p_source_id: candidate.source_id,
+        p_category: draft.category || candidate.category,
+        p_title: title,
+        p_content: content,
+        p_source_url: candidate.source_url,
+      })
+      if (error) {
+        failCount += 1
+      } else {
+        successCount += 1
+      }
+      setEventReviewMessage(`일괄 승인 처리 중… (${successCount + failCount}/${targets.length})`)
+    }
+    setEventReviewMessage(
+      failCount > 0
+        ? `${successCount}건 승인 완료, ${failCount}건 실패했습니다.`
+        : `${successCount}건을 한 번에 승인했습니다.`
+    )
+    await loadEventReviewQueue()
+    if (selectedSchedule?.id) await loadEventInfoItems(selectedSchedule.id)
   }
 
   async function loadRecurringTitleOverrides() {
@@ -631,7 +1998,12 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       return
     }
 
-    setSchedules(data || [])
+    setSchedules(
+      (data || []).map((row) => ({
+        ...row,
+        schedule_type: normalizeScheduleType(row.schedule_type),
+      }))
+    )
     await loadRecurringTitleOverrides()
     setInitialCalendarDataLoaded(true)
   }
@@ -847,8 +2219,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         schedule.event_date === candidate.event_date &&
         (schedule.event_time || '') ===
           (candidate.event_time || '') &&
-        schedule.schedule_type ===
-          candidate.schedule_type
+        normalizeScheduleType(schedule.schedule_type) ===
+          normalizeScheduleType(candidate.schedule_type)
       )
     })
   }
@@ -947,8 +2319,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           title: schedule.title || '',
           calendar_title: schedule.calendar_title || '',
           schedule_type:
-            schedule.schedule_type ||
-            '지역축제/행사',
+            TYPE_OPTIONS.includes(normalizeScheduleType(schedule.schedule_type))
+              ? normalizeScheduleType(schedule.schedule_type)
+              : '축제/행사',
           event_date:
             schedule.event_date || '',
           event_time:
@@ -1267,7 +2640,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       title: schedule.title || '',
       calendar_title: schedule.calendar_title || '',
       schedule_type:
-        schedule.schedule_type || '방송',
+        TYPE_OPTIONS.includes(normalizeScheduleType(schedule.schedule_type))
+          ? normalizeScheduleType(schedule.schedule_type)
+          : '축제/행사',
       event_date: schedule.event_date || '',
       event_time: schedule.event_time
         ? schedule.event_time.slice(0, 5)
@@ -1276,6 +2651,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       end_time: schedule.end_time
         ? schedule.end_time.slice(0, 5)
         : '',
+      stage_time: schedule.stage_time || '',
+      rehearsal_time: schedule.rehearsal_time || '',
+      members: Array.isArray(schedule.members) ? schedule.members : [],
+      setlist: schedule.setlist || '',
       place: schedule.place || '',
       address: schedule.address || '',
       details: schedule.details || '',
@@ -1408,7 +2787,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSaving(true)
     setFormError('')
 
-    const payload = {
+    const corePayload = {
       title: form.title.trim(),
       calendar_title: form.calendar_title.trim() || null,
       schedule_type: form.schedule_type,
@@ -1430,21 +2809,45 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       updated_at: new Date().toISOString(),
     }
 
-    let error
+    const isStageSchedule = !NON_PERFORMANCE_TYPES.includes(form.schedule_type)
+    const canSelectMembers = form.schedule_type !== '기념일' && form.schedule_type !== '예매일정'
 
-    if (editingSchedule) {
-      const result = await supabase
+    const extendedPayload = {
+      ...corePayload,
+      stage_time: isStageSchedule ? (form.stage_time.trim() || null) : null,
+      rehearsal_time: isStageSchedule ? (form.rehearsal_time.trim() || null) : null,
+      members: canSelectMembers
+        ? (Array.isArray(form.members) && form.members.length ? form.members : null)
+        : null,
+    }
+
+    const savePayload = async (dataToSave) => {
+      if (editingSchedule) {
+        return supabase
+          .from('schedules')
+          .update(dataToSave)
+          .eq('id', editingSchedule.id)
+      }
+      return supabase
         .from('schedules')
-        .update(payload)
-        .eq('id', editingSchedule.id)
+        .insert(dataToSave)
+    }
 
-      error = result.error
-    } else {
-      const result = await supabase
-        .from('schedules')
-        .insert(payload)
+    let { error } = await savePayload(extendedPayload)
+    let schemaMissingNotice = false
 
-      error = result.error
+    if (error && /(?:column|schema cache)/i.test(error.message || '')) {
+      const hasExtendedData = Boolean(
+        extendedPayload.stage_time ||
+        extendedPayload.rehearsal_time ||
+        (extendedPayload.members && extendedPayload.members.length) ||
+        extendedPayload.setlist
+      )
+      const fallbackResult = await savePayload(corePayload)
+      error = fallbackResult.error
+      if (!error && hasExtendedData) {
+        schemaMissingNotice = true
+      }
     }
 
     if (error) {
@@ -1465,6 +2868,38 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(null)
     setSelectedSchedules([])
     setSelectedSchedule(null)
+
+    if (schemaMissingNotice) {
+      alert('기본 일정은 저장되었습니다.\n무대 시간·참가 멤버를 저장하려면 테스트 Supabase에 컬럼 추가 SQL을 1회 실행해 주세요.')
+    }
+  }
+
+  function openSetlistEditor(schedule) {
+    if (!isAdmin || !schedule) return
+    setEditingSetlistSchedule(schedule)
+    setSetlistDraft(schedule.setlist || '')
+  }
+
+  async function handleSaveSetlistOnly(e) {
+    e.preventDefault()
+    if (!isAdmin || !editingSetlistSchedule) return
+    setSetlistSaving(true)
+    const { error } = await supabase
+      .from('schedules')
+      .update({
+        setlist: setlistDraft.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', editingSetlistSchedule.id)
+    setSetlistSaving(false)
+    if (error) {
+      alert(`셋리스트 저장에 실패했습니다.\n${error.message}`)
+      return
+    }
+    setEditingSetlistSchedule(null)
+    setSetlistDraft('')
+    setArchiveAddScheduleId('')
+    await loadSchedules()
   }
 
   async function handleDeleteSchedule(
@@ -1766,6 +3201,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(targetDate)
     setSelectedSchedules(daySchedules)
     setSelectedSchedule(schedule)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
 
     await loadMemos(
       daySchedules.map(
@@ -1790,11 +3229,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setSelectedDate(null)
     setSelectedSchedules([])
     setSelectedSchedule(null)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
   }
 
   function backToScheduleList() {
     setSelectedSchedule(null)
     setEditingMemoId(null)
+    setDetailTab('basic')
+    setEventInfoSearch('')
+    setEventInfoCategoryFilter('전체')
+    setExpandedInfoIds({})
   }
 
   // =========================
@@ -2613,16 +4060,17 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
   }
 
   function getWeekTitle(date) {
-    // 일요일부터 토요일까지를 한 주로 보고, 주의 시작일(일요일)이 속한 달을 기준으로 주차를 계산
-    // 따라서 월초의 첫 번째 일요일 이전 날짜는 이전 달의 마지막 주차로 표시됨
+    // 일요일~토요일 한 주에서 과반수(4일 이상)가 속한 달(수요일 기준)로 주차를 계산
+    // 예: 1월 31일(일)~2월 6일(토)은 수요일(2월 3일) 기준 '2월 1주'로 표기됨
     const weekStart = new Date(date.getFullYear(), date.getMonth(), date.getDate())
     weekStart.setDate(weekStart.getDate() - weekStart.getDay())
+    const midWeek = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 3)
 
-    const weekMonthStart = new Date(weekStart.getFullYear(), weekStart.getMonth(), 1)
-    const firstSundayDay = 1 + ((7 - weekMonthStart.getDay()) % 7)
-    const weekNumber = Math.floor((weekStart.getDate() - firstSundayDay) / 7) + 1
+    const monthStart = new Date(midWeek.getFullYear(), midWeek.getMonth(), 1)
+    const firstWednesdayDay = 1 + ((3 - monthStart.getDay() + 7) % 7)
+    const weekNumber = Math.floor((midWeek.getDate() - firstWednesdayDay) / 7) + 1
 
-    return `${weekStart.getMonth() + 1}월 ${weekNumber}주`
+    return `${midWeek.getMonth() + 1}월 ${weekNumber}주`
   }
 
   function moveCalendar(
@@ -3363,7 +4811,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         /* 일정 유형 필터 팝업: 캘린더 상단 및 주간 달력에 가려지지 않도록 표시 영역 확보 */
         .calendar-tools { position: relative !important; z-index: 80 !important; overflow: visible !important; }
         .schedule-type-filter-wrap { position: relative !important; z-index: 90 !important; overflow: visible !important; }
-        .schedule-type-filter-panel { z-index: 9999 !important; }
+        .schedule-type-filter-panel { z-index: 95 !important; }
+        .overlay { z-index: 1200 !important; }
         .calendar-card, .week-timetable-card, .timetable-scroll { overflow: visible; }
         @media (max-width: 700px) {
           .calendar-tools { z-index: 80 !important; }
@@ -3813,60 +5262,79 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         @media (max-width: 700px) {
-          /* 월간 달력 모바일: 날짜 칸 너비를 기준으로 일정 배경을 클리핑 */
-          .calendar-grid {
-            grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
-            width: 100% !important;
-            min-width: 0 !important;
+          .calendar-view-select {
+            width: auto !important;
+            min-width: 72px !important;
+            white-space: nowrap !important;
+            flex: 0 0 auto !important;
           }
 
           .calendar-day {
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: stretch !important;
+            justify-content: flex-start !important;
             min-width: 0 !important;
             max-width: 100% !important;
             width: 100% !important;
-            /* 모바일에서는 날짜 칸의 왼쪽 내부 여백을 없애 강조색 줄을 왼쪽으로 붙임 */
-            padding-left: 0 !important;
+            min-height: 80px !important;
+            height: auto !important;
+            padding: 4px 1.5px 5px !important;
             box-sizing: border-box !important;
             overflow: hidden !important;
+          }
+
+          .calendar-day .date-number {
+            position: static !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: fit-content !important;
+            min-width: 17px !important;
+            height: 17px !important;
+            margin: 0 0 3px 3px !important;
+            padding: 0 2px !important;
+            line-height: 1 !important;
+            font-size: 11px !important;
+            text-align: center !important;
+          }
+
+          .calendar-day.today .date-number {
+            position: static !important;
+            width: 18px !important;
+            height: 18px !important;
+            margin: 0 0 3px 3px !important;
+            padding: 0 !important;
           }
 
           .calendar-day .events {
+            position: static !important;
             display: flex !important;
             flex-direction: column !important;
-            gap: 1px !important;
-            margin-top: -4px !important;
-            /* 일정 목록 자체를 왼쪽으로 넓혀 날짜 칸의 좌우 안쪽 여백 제거 */
-            margin-left: -6px !important;
-            margin-right: -6px !important;
-            width: calc(100% + 12px) !important;
-            max-width: none !important;
-            padding-left: 0 !important;
-            padding-right: 0 !important;
-            box-sizing: border-box !important;
-            transform: translateY(-3px) !important;
-            max-height: 38px !important;
-            overflow: hidden !important;
-          }
-
-          .calendar-day .event {
-            min-height: 18px !important;
-            height: 18px !important;
-            flex: 0 0 18px !important;
+            gap: 2px !important;
             margin: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            padding: 0 !important;
+            box-sizing: border-box !important;
+            transform: none !important;
+            max-height: none !important;
+            overflow: visible !important;
           }
 
-          /* 목록 컨테이너만 좌우로 확장했으므로 각 일정은 컨테이너 너비를 그대로 사용 */
           .calendar-day .event {
             position: relative !important;
             left: 0 !important;
             box-sizing: border-box !important;
             width: 100% !important;
-            flex: 0 0 100% !important;
+            min-height: 14px !important;
+            height: auto !important;
+            flex: 0 0 auto !important;
             min-width: 0 !important;
             max-width: 100% !important;
             margin: 0 !important;
             padding: 0 !important;
-            overflow: visible !important;
+            overflow: hidden !important;
           }
 
           .calendar-day .event-title-row {
@@ -3882,23 +5350,33 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day .event-title {
-            font-size: 11px !important;
-            line-height: 1.05 !important;
-            padding: 2px 2px 2px 2px !important;
-            text-overflow: clip !important;
+            display: -webkit-box !important;
+            -webkit-line-clamp: 2 !important;
+            -webkit-box-orient: vertical !important;
+            white-space: normal !important;
+            overflow: hidden !important;
+            word-break: keep-all !important;
+            overflow-wrap: anywhere !important;
+            font-size: 9px !important;
+            line-height: 1.15 !important;
+            letter-spacing: -0.6px !important;
+            padding: 2px 3px !important;
+            text-overflow: ellipsis !important;
           }
 
           .calendar-day .event-title-row:has(.attendance-icon) .event-title {
-            /* 참석 아이콘 옆의 불필요한 간격을 줄여 일정명 표시 공간 확보 */
-            padding-left: 8px !important;
-            padding-right: 1px !important;
+            padding: 2px 8px 2px 3px !important;
           }
 
           .calendar-day .attendance-icon {
-            left: 1px !important;
-            width: 7px !important;
-            height: 7px !important;
-            font-size: 5px !important;
+            left: auto !important;
+            right: 2px !important;
+            top: 2px !important;
+            transform: none !important;
+            width: 6px !important;
+            height: 6px !important;
+            font-size: 0 !important;
+            border-width: 0 !important;
           }
 
           .schedule-list-toolbar {
@@ -4344,9 +5822,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
         }
 
-        .add-schedule-menu { position: relative; flex: 0 0 auto; }
+        .calendar-header { position: relative; z-index: 95; }
+        .add-schedule-menu { position: relative; flex: 0 0 auto; z-index: 120; }
         .add-schedule-chevron { display: inline-block; margin-left: 4px; opacity: .75; }
-        .add-schedule-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 170px; padding: 5px; border: 1px solid #383838; border-radius: 10px; background: #1b1b1b; box-shadow: 0 10px 24px rgba(0,0,0,.28); }
+        .add-schedule-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; left: auto; z-index: 130; min-width: 170px; max-width: calc(100vw - 24px); padding: 5px; border: 1px solid #383838; border-radius: 10px; background: #1b1b1b; box-shadow: 0 10px 24px rgba(0,0,0,.45); box-sizing: border-box; }
         .add-schedule-menu-panel button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: #eee; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
         .add-schedule-menu-panel button:hover { background: #2a2a2a; }
 
@@ -4643,7 +6122,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
           .admin-list-actions .add-schedule-menu { flex: 1 1 0; }
           .admin-list-actions .add-schedule-menu > .add-schedule-button { width: 100%; }
-          .add-schedule-menu-panel { left: 0; right: auto; }
+          .add-schedule-menu-panel { left: auto !important; right: 0 !important; z-index: 130 !important; }
 
           .auto-import-context {
             grid-template-columns: 1fr 1fr;
@@ -4687,16 +6166,32 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             font-size: 10px;
           }
 
+          .timetable-scroll {
+            overflow-x: auto !important;
+            overflow-y: auto !important;
+            -webkit-overflow-scrolling: touch;
+          }
+
+          .timetable,
+          .timetable-body {
+            min-width: 636px !important;
+            width: 636px !important;
+            max-width: none !important;
+          }
+
           .timetable-header,
           .timetable-row {
-            grid-template-columns: 58px repeat(7, minmax(0, 1fr)) !important;
+            grid-template-columns: 48px repeat(7, minmax(84px, 1fr)) !important;
+            min-width: 636px !important;
+            width: 636px !important;
           }
 
           .timetable-events-layer {
             left: 0 !important;
-            right: 0 !important;
-            width: 100% !important;
-            grid-template-columns: 58px repeat(7, minmax(0, 1fr)) !important;
+            right: auto !important;
+            width: 636px !important;
+            min-width: 636px !important;
+            grid-template-columns: 48px repeat(7, minmax(84px, 1fr)) !important;
           }
 
           .timetable-row {
@@ -4705,19 +6200,23 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .timetable-event {
-            left: 2px;
-            right: 2px;
-            padding: 4px 4px 4px 6px;
-            border-left-width: 2px;
-            border-radius: 5px;
+            left: 2px !important;
+            right: 2px !important;
+            padding: 4px 5px 4px 7px !important;
+            border-left-width: 3px !important;
+            border-radius: 6px !important;
           }
 
           .timetable-event-time {
-            font-size: 9px;
+            font-size: 9.5px !important;
           }
 
           .timetable-event-title {
-            font-size: 10px;
+            font-size: 11px !important;
+            line-height: 1.25 !important;
+            white-space: normal !important;
+            word-break: keep-all !important;
+            overflow-wrap: anywhere !important;
           }
 
         }
@@ -4756,6 +6255,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             min-width: 0 !important;
             padding: 8px 10px !important;
             white-space: nowrap !important;
+            box-sizing: border-box !important;
+          }
+
+          .schedule-form-sheet {
+            overflow-x: hidden !important;
+          }
+
+          .schedule-form label {
+            min-width: 0 !important;
+          }
+
+          .schedule-form input,
+          .schedule-form select,
+          .schedule-form textarea {
+            max-width: 100% !important;
+            min-width: 0 !important;
             box-sizing: border-box !important;
           }
 
@@ -4837,6 +6352,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           /* 모바일 모달 하단의 불필요한 빈 공간 제거 */
+          .schedule-form-sheet {
+            overflow-x: hidden !important;
+          }
+
+          .schedule-form label {
+            min-width: 0 !important;
+          }
+
+          .schedule-form input,
+          .schedule-form select,
+          .schedule-form textarea {
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+          }
+
           .schedule-view-sheet {
             padding-bottom: 4px !important;
           }
@@ -4876,6 +6407,600 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             height: auto !important;
             min-height: 50dvh !important;
             max-height: calc(100dvh - 24px) !important;
+          }
+        }
+
+        /* =========================================================
+           일정 상세 모달 탭 & 안내 카드 (YB Black / White / Burgundy)
+           ========================================================= */
+        .schedule-detail-sheet .schedule-item {
+          min-width: 0;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+
+        .schedule-detail-sheet .schedule-item h3,
+        .schedule-detail-sheet .detail-section p {
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .schedule-detail-sheet .sheet-header-title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .schedule-detail-sheet .sheet-header h2 {
+          min-width: 0;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .detail-tabs {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          width: 100%;
+          max-width: 100%;
+          min-width: 0;
+          margin: 14px 0 16px;
+          padding: 0 0 12px;
+          border-bottom: 1px solid #292929;
+          overflow-x: auto;
+          overflow-y: hidden;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+          box-sizing: border-box;
+        }
+
+        .detail-tabs::-webkit-scrollbar {
+          display: none;
+        }
+
+        .detail-tab {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex: 0 0 auto;
+          padding: 7px 12px;
+          border: 1px solid #2e2e2e;
+          border-radius: 999px;
+          background: #1a1a1a;
+          color: #b5b5b5;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 700;
+          line-height: 1.2;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .detail-tab:hover {
+          background: #232323;
+          border-color: #444;
+          color: #fff;
+        }
+
+        .detail-tab.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .detail-tab-count {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 18px;
+          height: 18px;
+          padding: 0 5px;
+          border-radius: 999px;
+          background: #262626;
+          color: #9e9e9e;
+          font-size: 10px;
+          font-weight: 800;
+          box-sizing: border-box;
+        }
+
+        .detail-tab.active .detail-tab-count {
+          background: rgba(9, 9, 9, 0.35);
+          color: #fff;
+        }
+
+        .detail-tab-panel {
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .event-info-tab-hint {
+          margin: 0;
+          font-size: 12px;
+          line-height: 1.45;
+          color: #9a9a9a;
+        }
+
+        .detail-quick-guide {
+          margin-top: 16px;
+          padding: 11px 12px;
+          border: 1px solid #2b2b2b;
+          border-radius: 10px;
+          background: #101010;
+        }
+
+        .detail-quick-guide-title {
+          display: block;
+          margin-bottom: 8px;
+          font-size: 12px;
+          font-weight: 700;
+          color: #ddd;
+        }
+
+        .detail-quick-guide-links {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .detail-quick-guide-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 6px 10px;
+          border: 1px solid #353535;
+          border-radius: 999px;
+          background: #181818;
+          color: #e4e4e4;
+          font-family: inherit;
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .detail-quick-guide-chip:hover {
+          border-color: #7b202d;
+          background: #24171a;
+          color: #fff;
+        }
+
+        .detail-quick-guide-chip span {
+          color: #9f9f9f;
+          font-size: 11px;
+        }
+
+        .event-info-loading {
+          margin: 16px 0 0;
+          padding-top: 14px;
+          border-top: 1px solid #292929;
+          font-size: 12px;
+          color: #929292;
+        }
+
+        .event-info-section {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .detail-tab-panel-basic .event-info-section {
+          margin-top: 18px;
+          padding-top: 14px;
+          border-top: 1px solid #292929;
+        }
+
+        .event-info-section-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .event-info-section-head strong {
+          font-size: 14px;
+          color: #fff;
+        }
+
+        .event-info-section-head span {
+          font-size: 11px;
+          color: #929292;
+        }
+
+        .event-info-filter-box {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-search-wrap {
+          position: relative;
+          display: flex;
+          align-items: center;
+          width: 100%;
+          min-width: 0;
+        }
+
+        .event-info-search-input {
+          width: 100%;
+          min-width: 0;
+          height: 38px;
+          padding: 0 34px 0 12px;
+          border: 1px solid #303030;
+          border-radius: 9px;
+          background: #090909;
+          color: #fff;
+          font-family: inherit;
+          font-size: 13px;
+          outline: none;
+          box-sizing: border-box;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .event-info-search-input::placeholder {
+          color: #777;
+        }
+
+        .event-info-search-input:focus {
+          border-color: #7b202d;
+          box-shadow: 0 0 0 2px rgba(123, 32, 45, 0.22);
+        }
+
+        .event-info-search-clear {
+          position: absolute;
+          right: 8px;
+          width: 22px;
+          height: 22px;
+          border: 0;
+          border-radius: 50%;
+          background: #222;
+          color: #bbb;
+          font-size: 14px;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .event-info-search-clear:hover {
+          background: #333;
+          color: #fff;
+        }
+
+        .event-info-category-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .event-info-chip {
+          padding: 5px 10px;
+          border: 1px solid #2f2f2f;
+          border-radius: 999px;
+          background: #101010;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .event-info-chip:hover {
+          border-color: #4a4a4a;
+          color: #fff;
+        }
+
+        .event-info-chip.active {
+          border-color: #7b202d;
+          background: #2a1b20;
+          color: #fff;
+        }
+
+        .event-info-toolbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .event-info-count {
+          font-size: 12px;
+          color: #999;
+        }
+
+        .event-info-toggle-all {
+          padding: 5px 10px;
+          border: 1px solid #363636;
+          border-radius: 8px;
+          background: #1b1b1b;
+          color: #ddd;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .event-info-toggle-all:hover:not(:disabled) {
+          border-color: #7b202d;
+          background: #24171a;
+          color: #fff;
+        }
+
+        .event-info-toggle-all:disabled {
+          opacity: 0.45;
+          cursor: default;
+        }
+
+        .event-info-empty-filter {
+          padding: 18px 14px;
+          border: 1px dashed #2e2e2e;
+          border-radius: 10px;
+          background: #101010;
+          text-align: center;
+        }
+
+        .event-info-empty-filter p {
+          margin: 0 0 10px;
+          font-size: 12px;
+          color: #999;
+        }
+
+        .event-info-reset-filter {
+          padding: 6px 12px;
+          border: 1px solid #7b202d;
+          border-radius: 8px;
+          background: #24171a;
+          color: #fff;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+
+        .event-info-card-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-card {
+          min-width: 0;
+          max-width: 100%;
+          border: 1px solid #2b2b2b;
+          border-radius: 11px;
+          background: #101010;
+          overflow: hidden;
+          transition: border-color 0.15s ease;
+        }
+
+        .event-info-card.is-expanded {
+          border-color: #3a3a3a;
+        }
+
+        .event-info-card-header {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+          width: 100%;
+          min-width: 0;
+          padding: 11px 12px;
+          border: 0;
+          background: transparent;
+          color: #fff;
+          font-family: inherit;
+          text-align: left;
+          cursor: pointer;
+          box-sizing: border-box;
+        }
+
+        .event-info-card-header:hover {
+          background: rgba(255, 255, 255, 0.02);
+        }
+
+        .event-info-card-heading {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 5px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .event-info-category-badge {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 7px;
+          border: 1px solid #59222b;
+          border-radius: 5px;
+          background: #241619;
+          color: #eab0b8;
+          font-size: 10px;
+          font-weight: 700;
+          line-height: 1.3;
+        }
+
+        .event-info-card-title {
+          display: block;
+          width: 100%;
+          font-size: 13px;
+          font-weight: 700;
+          line-height: 1.45;
+          color: #f4f4f4;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-card-chevron {
+          flex: 0 0 auto;
+          padding-top: 2px;
+          font-size: 12px;
+          color: #888;
+        }
+
+        .event-info-card-body {
+          padding: 11px 12px 12px;
+          border-top: 1px solid #222;
+          min-width: 0;
+        }
+
+        .event-info-block-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .event-info-block-item {
+          display: flex;
+          align-items: flex-start;
+          gap: 7px;
+          min-width: 0;
+        }
+
+        .event-info-block-item.has-bullet {
+          padding-top: 6px;
+          border-top: 1px solid #1b1b1b;
+        }
+
+        .event-info-block-item.has-bullet:first-child {
+          padding-top: 0;
+          border-top: 0;
+        }
+
+        .event-info-block-item.is-subitem {
+          padding-left: 16px;
+          margin-top: -2px;
+        }
+
+        .event-info-sub-dash {
+          flex: 0 0 auto;
+          color: #777;
+          font-size: 12px;
+          line-height: 1.65;
+        }
+
+        .event-info-block-dot {
+          flex: 0 0 auto;
+          color: #a9515e;
+          font-size: 13px;
+          line-height: 1.65;
+        }
+
+        .event-info-block-text {
+          min-width: 0;
+          flex: 1 1 auto;
+          font-size: 13px;
+          line-height: 1.68;
+          color: #dedede;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-line-label {
+          display: inline-block;
+          margin-right: 6px;
+          color: #fff;
+          font-weight: 700;
+        }
+
+        .event-info-time-strong {
+          color: #fff;
+          font-weight: 800;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .event-info-card-content {
+          margin: 0;
+          font-size: 13px;
+          line-height: 1.65;
+          color: #ddd;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-card-footer {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-top: 8px;
+        }
+
+        .event-info-source-link {
+          display: inline-block;
+          margin-top: 0;
+          font-size: 12px;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .event-info-hide-button {
+          padding: 3px 8px;
+          border: 1px solid #353535;
+          border-radius: 6px;
+          background: transparent;
+          color: #999;
+          font-family: inherit;
+          font-size: 11px;
+          cursor: pointer;
+        }
+
+        .event-info-hide-button:hover {
+          border-color: #7b202d;
+          color: #f3b3bc;
+        }
+
+        .detail-admin-actions {
+          flex-wrap: wrap;
+        }
+
+        .detail-admin-actions .review-open-button {
+          margin-left: auto;
+          border-color: #4b232a !important;
+          color: #e8b4bc !important;
+        }
+
+        .detail-admin-actions .review-open-button:hover {
+          border-color: #7b202d !important;
+          background: #2a1b20 !important;
+          color: #fff !important;
+        }
+
+        @media (max-width: 430px) {
+          .detail-tabs {
+            gap: 5px;
+            margin: 12px 0 14px;
+            padding-bottom: 10px;
+          }
+
+          .detail-tab {
+            padding: 6px 10px;
+            font-size: 11.5px;
+          }
+
+          .event-info-card-header {
+            padding: 10px 11px;
+          }
+
+          .event-info-card-body {
+            padding: 9px 11px 11px;
+          }
+
+          .detail-admin-actions .review-open-button {
+            margin-left: 0;
           }
         }
 
@@ -4959,6 +7084,743 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         .important-notice-modal > button:hover {
           background: #444;
         }
+
+        /* =========================================================
+           YB 무대·멤버 / 셋리스트 링크 / 아카이브·리캡
+           ========================================================= */
+        .yb-stage-highlight {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 9px;
+          border: 1px solid #6b2430;
+          border-radius: 6px;
+          background: rgba(123, 32, 45, 0.25);
+          color: #ffd7dd;
+          font-size: 12.5px;
+          font-weight: 750;
+        }
+
+        .detail-meta-card {
+          border: 1px solid #262626;
+          border-radius: 12px;
+          background: #101010;
+          padding: 11px 13px;
+          display: flex;
+          flex-direction: column;
+        }
+
+        .detail-meta-row {
+          display: grid;
+          grid-template-columns: 64px minmax(0, 1fr);
+          gap: 10px;
+          align-items: baseline;
+          padding: 7px 0;
+          border-bottom: 1px solid #1d1d1d;
+          font-size: 13px;
+          line-height: 1.5;
+        }
+
+        .detail-meta-row:first-child {
+          padding-top: 0;
+        }
+
+        .detail-meta-row:last-child {
+          padding-bottom: 0;
+          border-bottom: 0;
+        }
+
+        .detail-meta-label {
+          color: #8b8b8b;
+          font-size: 12px;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+
+        .detail-meta-value {
+          min-width: 0;
+          color: #eee;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .detail-meta-value p {
+          margin: 0;
+          color: #dcdcdc;
+          font-size: 13px;
+          line-height: 1.55;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        @media (max-width: 430px) {
+          .detail-meta-card {
+            padding: 10px 11px;
+          }
+
+          .detail-meta-row {
+            grid-template-columns: 56px minmax(0, 1fr);
+            gap: 8px;
+            font-size: 12.5px;
+          }
+        }
+
+        .yb-member-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+
+        .yb-member-pill {
+          display: inline-flex;
+          align-items: center;
+          padding: 3px 9px;
+          border: 1px solid #493236;
+          border-radius: 999px;
+          background: #1b1214;
+          color: #f5d8dc;
+          font-size: 11px;
+          font-weight: 700;
+        }
+
+        .setlist-jump-card {
+          margin-top: 14px;
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 13px;
+          border: 1px solid #303030;
+          border-radius: 10px;
+          background: #121212;
+          color: #eee;
+          font-family: inherit;
+          text-align: left;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease;
+        }
+
+        .setlist-jump-card:hover {
+          border-color: #7b202d;
+          background: #1d1416;
+        }
+
+        .setlist-jump-card strong {
+          display: block;
+          font-size: 13px;
+          color: #fff;
+          margin-bottom: 2px;
+        }
+
+        .setlist-jump-card span {
+          font-size: 11px;
+          color: #9e9e9e;
+        }
+
+        .setlist-jump-arrow {
+          color: #e6a8b2 !important;
+          font-size: 12px !important;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+
+        .form-member-field {
+          grid-column: 1 / -1;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .form-member-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+
+        .form-member-head span {
+          color: #777;
+          font-size: 11px;
+          font-weight: 650;
+        }
+
+        .form-member-all-btn {
+          border: 1px solid #3a3a3a;
+          border-radius: 7px;
+          background: #1b1b1b;
+          color: #ddd;
+          padding: 4px 9px;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .form-member-all-btn:hover {
+          border-color: #7b202d;
+          color: #fff;
+        }
+
+        .form-member-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 7px;
+        }
+
+        .form-member-chip {
+          padding: 7px 12px;
+          border: 1px solid #353535;
+          border-radius: 999px;
+          background: #161616;
+          color: #bbb;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+
+        .form-member-chip.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .form-setlist-label,
+        .schedule-form-sheet .schedule-form .form-full-row {
+          grid-column: 1 / -1 !important;
+        }
+
+        .schedule-form-sheet .schedule-form label:nth-child(5),
+        .schedule-form-sheet .schedule-form label:nth-child(6),
+        .schedule-form-sheet .schedule-form label:nth-child(7),
+        .schedule-form-sheet .schedule-form label:nth-child(8) {
+          grid-column: auto;
+        }
+
+        .archive-page {
+          display: flex;
+          flex-direction: column;
+          gap: 18px;
+        }
+
+        .archive-tabs {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .archive-tab {
+          padding: 9px 15px;
+          border: 1px solid #2e2e2e;
+          border-radius: 999px;
+          background: #141414;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 13px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+
+        .archive-tab.active {
+          border-color: #7b202d;
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .archive-filter-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .archive-year-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .archive-year-chip {
+          padding: 5px 11px;
+          border: 1px solid #2f2f2f;
+          border-radius: 999px;
+          background: #111;
+          color: #aaa;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .archive-year-chip.active {
+          border-color: #7b202d;
+          background: #2a1b20;
+          color: #fff;
+        }
+
+        .recap-stats-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+        }
+
+        .recap-stat-card {
+          padding: 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 14px;
+          background: #121212;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .recap-stat-label {
+          font-size: 12px;
+          color: #969696;
+          font-weight: 600;
+        }
+
+        .recap-stat-value {
+          font-size: 24px;
+          font-weight: 800;
+          color: #fff;
+          letter-spacing: -0.5px;
+        }
+
+        .recap-stat-sub {
+          font-size: 11.5px;
+          color: #888;
+        }
+
+        .recap-songs-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .recap-song-row {
+          display: grid;
+          grid-template-columns: 28px minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 10px;
+          padding: 9px 11px;
+          border: 1px solid #242424;
+          border-radius: 10px;
+          background: #0d0d0d;
+        }
+
+        .recap-song-rank {
+          width: 24px;
+          height: 24px;
+          border-radius: 7px;
+          background: #1d1d1d;
+          color: #9e9e9e;
+          font-size: 11px;
+          font-weight: 800;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .recap-song-rank.is-top {
+          background: #7b202d;
+          color: #fff;
+        }
+
+        .recap-song-main {
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+
+        .recap-song-title {
+          font-size: 13px;
+          font-weight: 700;
+          color: #f3f3f3;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .recap-song-bar {
+          height: 4px;
+          border-radius: 999px;
+          background: #1f1f1f;
+          overflow: hidden;
+        }
+
+        .recap-song-bar > i {
+          display: block;
+          height: 100%;
+          border-radius: 999px;
+          background: #7b202d;
+        }
+
+        .recap-song-count {
+          font-size: 13px;
+          font-weight: 800;
+          color: #f0b5be;
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .recap-members-card {
+          padding: 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 14px;
+          background: #121212;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .recap-members-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .recap-members-head strong {
+          font-size: 15px;
+          color: #fff;
+        }
+
+        .recap-members-head span {
+          font-size: 11.5px;
+          color: #888;
+        }
+
+        .recap-member-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 10px;
+        }
+
+        .recap-member-item {
+          padding: 12px;
+          border: 1px solid #272727;
+          border-radius: 11px;
+          background: #0d0d0d;
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+
+        .recap-member-top {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 6px;
+        }
+
+        .recap-member-top strong {
+          font-size: 13px;
+          color: #eee;
+        }
+
+        .recap-member-top span {
+          font-size: 14px;
+          font-weight: 800;
+          color: #f0b5be;
+        }
+
+        .recap-member-bar {
+          height: 5px;
+          border-radius: 999px;
+          background: #222;
+          overflow: hidden;
+        }
+
+        .recap-member-bar > i {
+          display: block;
+          height: 100%;
+          border-radius: 999px;
+          background: #7b202d;
+        }
+
+        .archive-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .archive-card {
+          padding: 15px 16px;
+          border: 1px solid #2b2b2b;
+          border-radius: 13px;
+          background: #131313;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .archive-card.is-focused {
+          border-color: #7b202d;
+          box-shadow: 0 0 0 1px rgba(123, 32, 45, 0.35);
+        }
+
+        .archive-card-top {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .archive-card-meta {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          flex-wrap: wrap;
+          font-size: 12px;
+          color: #999;
+        }
+
+        .archive-type-tag {
+          padding: 2px 7px;
+          border-radius: 5px;
+          color: #fff;
+          font-size: 10px;
+          font-weight: 700;
+        }
+
+        .archive-attended-badge {
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #173023;
+          border: 1px solid #276447;
+          color: #8ee0b4;
+          font-size: 10.5px;
+          font-weight: 700;
+        }
+
+        .archive-card-title {
+          margin: 0;
+          font-size: 16px;
+          font-weight: 750;
+          color: #fff;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+        }
+
+        .archive-setlist-ol {
+          margin: 0;
+          padding: 10px 12px;
+          list-style: none;
+          border-radius: 9px;
+          background: #0c0c0c;
+          border: 1px solid #232323;
+          display: grid;
+          gap: 6px;
+        }
+
+        .archive-setlist-ol li {
+          display: flex;
+          align-items: baseline;
+          gap: 10px;
+          font-size: 13px;
+          line-height: 1.45;
+          color: #e4e4e4;
+        }
+
+        .archive-setlist-num {
+          flex: 0 0 22px;
+          font-size: 11px;
+          font-weight: 700;
+          color: #b46d77;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .archive-card-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .archive-card-btn {
+          padding: 6px 11px;
+          border: 1px solid #343434;
+          border-radius: 8px;
+          background: #1b1b1b;
+          color: #ddd;
+          font-family: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        .archive-card-btn:hover {
+          border-color: #7b202d;
+          color: #fff;
+        }
+
+        .archive-admin-add-box {
+          padding: 14px;
+          border: 1px dashed #343434;
+          border-radius: 12px;
+          background: #101010;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        @media (max-width: 700px) {
+          .recap-stats-grid {
+            grid-template-columns: 1fr;
+          }
+
+          .recap-member-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+
+        @media (max-width: 430px) {
+          .header .logo {
+            min-width: 0;
+            flex: 0 1 auto;
+          }
+
+          .header .logo-title {
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+
+          .header .nav-button,
+          .header .header-button {
+            padding: 5px 6px;
+            font-size: 11px;
+            white-space: nowrap;
+          }
+        }
+
+        /* =========================================================
+           캘린더 상단 다음 일정 배너 & 유형 범례
+           ========================================================= */
+        .next-schedule-banner {
+          width: 100%;
+          margin-bottom: 12px;
+          padding: 12px 14px;
+          border: 1px solid #442127;
+          border-radius: 13px;
+          background: linear-gradient(135deg, rgba(123, 32, 45, 0.2) 0%, #131313 70%);
+          color: #fff;
+          font-family: inherit;
+          text-align: left;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          cursor: pointer;
+          box-sizing: border-box;
+          transition: border-color 0.15s ease, transform 0.15s ease;
+        }
+
+        .next-schedule-banner:hover {
+          border-color: #7b202d;
+          transform: translateY(-1px);
+        }
+
+        .next-schedule-main {
+          min-width: 0;
+          flex: 1 1 auto;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .next-schedule-top {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+
+        .next-schedule-dday {
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: #7b202d;
+          color: #fff;
+          font-size: 10.5px;
+          font-weight: 800;
+          letter-spacing: 0.2px;
+        }
+
+        .next-schedule-type {
+          padding: 2px 7px;
+          border-radius: 5px;
+          color: #fff;
+          font-size: 10.5px;
+          font-weight: 700;
+        }
+
+        .next-schedule-title {
+          font-size: 14.5px;
+          font-weight: 750;
+          color: #fff;
+          overflow-wrap: anywhere;
+        }
+
+        .next-schedule-meta {
+          font-size: 12px;
+          color: #b4b4b4;
+          overflow-wrap: anywhere;
+        }
+
+        .next-schedule-arrow {
+          flex: 0 0 auto;
+          font-size: 16px;
+          color: #d99ba4;
+        }
+
+        .calendar-type-legend {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+          margin: 0 0 12px;
+        }
+
+        .calendar-legend-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 9px;
+          border: 1px solid #292929;
+          border-radius: 999px;
+          background: #121212;
+          color: #b8b8b8;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .calendar-legend-chip:hover {
+          border-color: #444;
+          color: #fff;
+        }
+
+        .calendar-legend-chip.active {
+          border-color: #7b202d;
+          background: #27161a;
+          color: #fff;
+        }
+
+        .calendar-legend-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
       `}</style>
       <header className="header">
         <div
@@ -4993,45 +7855,43 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         </div>
 
         <div className="header-right">
-          {session && (
-            <nav className="admin-nav">
-              <button
-                className={
-                  page === 'calendar'
-                    ? 'nav-button active'
-                    : 'nav-button'
-                }
-                onClick={() =>
-                  setPage('calendar')
-                }
-              >
-                달력
-              </button>
-
-              <button
-                className={
-                  page === 'info' || page === 'updates' || page === 'requests'
-                    ? 'nav-button active'
-                    : 'nav-button'
-                }
-                onClick={() => {
-                  setPage('info')
-                  setInfoSection('home')
-                }}
-              >
-                안내·요청{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" style={{ marginLeft: 6 }} />}
-              </button>
-            </nav>
-          )}
-
-          {!session && (
+          <nav className="admin-nav">
             <button
+              type="button"
               className={
-                page === 'info' || page === 'updates'
+                page === 'calendar'
                   ? 'nav-button active'
                   : 'nav-button'
               }
+              onClick={() =>
+                setPage('calendar')
+              }
+            >
+              달력
+            </button>
+
+            <button
               type="button"
+              className={
+                page === 'archive'
+                  ? 'nav-button active'
+                  : 'nav-button'
+              }
+              onClick={() => {
+                setFocusedArchiveScheduleId(null)
+                setPage('archive')
+              }}
+            >
+              아카이브
+            </button>
+
+            <button
+              type="button"
+              className={
+                page === 'info' || page === 'updates' || page === 'requests' || page === 'event-review'
+                  ? 'nav-button active'
+                  : 'nav-button'
+              }
               onClick={() => {
                 setPage('info')
                 setInfoSection('home')
@@ -5039,7 +7899,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             >
               안내·요청{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" style={{ marginLeft: 6 }} />}
             </button>
-          )}
+          </nav>
 
           {isAdmin && (
             <span className="admin-badge">
@@ -5082,6 +7942,12 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
             {infoSection === 'home' ? (
               <div className="info-menu-grid">
+                {isAdmin && (
+                  <button type="button" className="info-menu-card" onClick={() => { setPage('event-review'); loadEventReviewQueue() }}>
+                    <strong>일정 정보 검토</strong>
+                    <span>자동 수집된 정보를 확인하고 수정·승인합니다.</span>
+                  </button>
+                )}
                 <button type="button" className="info-menu-card" onClick={() => { setInfoSection('updates'); setPage('updates'); loadUpdates().then((rows) => markUpdatesAsSeen(rows)) }}>
                   <strong className="info-update-menu-title">공지&업데이트{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" />}</strong>
                   <span>중요 공지와 변경·추가된 기능을 확인합니다.</span>
@@ -5324,6 +8190,115 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </article>
                   )
                 })}
+              </div>
+            )}
+          </section>
+        ) : page === 'event-review' && isAdmin ? (
+          <section className="schedule-list-page request-page">
+            <button type="button" className="info-back-button page-back-button" onClick={() => { setPage('info'); setInfoSection('home') }}>
+              ← 안내·요청으로 돌아가기
+            </button>
+            <div className="list-page-header">
+              <div>
+                <p className="page-eyebrow">ADMIN</p>
+                <h1>일정 정보 검토</h1>
+                <p className="page-description">자동 수집된 안내(승인·대기)는 일정 상세 화면에 바로 표시되며, 제외할 항목을 숨기거나 대기 항목을 일괄 승인할 수 있습니다.</p>
+              </div>
+              <button type="button" className="add-schedule-button" onClick={loadEventReviewQueue} disabled={eventReviewLoading}>새로고침</button>
+            </div>
+            {eventReviewMessage && <p role="status" style={{ color: 'var(--muted-text, #999)', fontSize: 13, margin: '0 0 14px' }}>{eventReviewMessage}</p>}
+            {eventReviewLoading ? <div className="empty-list">검토 항목을 불러오는 중…</div> : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <section style={{ border: '1px solid var(--border-color, #333)', borderRadius: 12, padding: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                    <strong>기존 대기 항목</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>미검토 {eventReviewItems.length}건</span>
+                      {eventReviewItems.length > 0 && (
+                        <button type="button" className="save-schedule-button" style={{ width: 'auto', padding: '6px 11px', fontSize: 12 }} onClick={approveAllExistingEventInfoItems}>
+                          전체 한 번에 승인
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {eventReviewItems.length === 0 ? <p className="empty-list" style={{ margin: 0 }}>기존 대기 항목이 없습니다.</p> : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      {eventReviewItems.map((item) => {
+                        const draftKey = `existing-${item.id}`
+                        const draft = eventReviewDrafts[draftKey] || item
+                        const schedule = schedules.find((entry) => entry.id === item.schedule_id)
+                        return (
+                          <article key={item.id} style={{ borderTop: '1px solid var(--border-color, #333)', paddingTop: 12 }}>
+                            <strong style={{ display: 'block', fontSize: 13, marginBottom: 8 }}>{schedule?.title || '일정 정보'} · {item.collected_at ? new Date(item.collected_at).toLocaleString('ko-KR') : '수집일 미상'}</strong>
+                            <div style={{ display: 'grid', gap: 8 }}>
+                              <select value={draft.category || '기타'} onChange={(e) => setEventReviewDrafts((prev) => ({ ...prev, [draftKey]: { ...(prev[draftKey] || item), category: e.target.value } }))} style={{ width: '100%', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit' }}>
+                                {['예매', '주차', '교통', '셔틀', '입장', '취소/변경', '기타'].map((category) => <option key={category} value={category}>{category}</option>)}
+                              </select>
+                              <input value={draft.title || ''} onChange={(e) => setEventReviewDrafts((prev) => ({ ...prev, [draftKey]: { ...(prev[draftKey] || item), title: e.target.value } }))} placeholder="정보 제목" style={{ width: '100%', boxSizing: 'border-box', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit' }} />
+                              <textarea value={draft.content || ''} onChange={(e) => setEventReviewDrafts((prev) => ({ ...prev, [draftKey]: { ...(prev[draftKey] || item), content: e.target.value } }))} rows={3} placeholder="정보 내용" style={{ width: '100%', boxSizing: 'border-box', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit', resize: 'vertical', fontFamily: 'inherit' }} />
+                              {item.source_url && <a href={item.source_url} target="_blank" rel="noreferrer" className="reference-link" style={{ fontSize: 12 }}>원문 확인</a>}
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7 }}>
+                                <button type="button" className="delete-button" onClick={() => reviewExistingEventInfoItem(item, 'reject')}>제외</button>
+                                <button type="button" className="save-schedule-button" onClick={() => reviewExistingEventInfoItem(item, 'approve')}>승인</button>
+                              </div>
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+                <section style={{ border: '1px solid var(--border-color, #333)', borderRadius: 12, padding: 14 }}>
+                  <strong style={{ display: 'block', marginBottom: 12 }}>새 수집 후보</strong>
+                  {eventReviewRuns.length === 0 ? <p className="empty-list" style={{ margin: 0 }}>새 수집 후보가 없습니다. 먼저 일정 정보 수집 테스트를 실행해주세요.</p> : null}
+                {eventReviewRuns.map((run) => {
+                  const reviewedKeys = new Set(eventReviewDecisions.filter((item) => item.run_id === run.id).map((item) => item.candidate_key))
+                  const candidates = (run.candidate_previews || []).filter((item) => !reviewedKeys.has(item.candidate_key))
+                  if (!candidates.length) return null
+                  return (
+                    <section key={run.id} style={{ border: '1px solid var(--border-color, #333)', borderRadius: 12, padding: 14 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <strong>수집 실행 · {run.started_at ? new Date(run.started_at).toLocaleString('ko-KR') : run.id}</strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ color: 'var(--muted-text, #999)', fontSize: 12 }}>{run.status} · 미검토 {candidates.length}건</span>
+                          {candidates.some((c) => c.decision !== 'duplicate') && (
+                            <button type="button" className="save-schedule-button" style={{ width: 'auto', padding: '6px 11px', fontSize: 12 }} onClick={() => approveAllRunCandidates(run, candidates)}>
+                              중복 제외 전체 승인
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        {candidates.map((candidate) => {
+                          const draft = eventReviewDrafts[candidate.candidate_key] || candidate
+                          const schedule = schedules.find((item) => item.id === candidate.schedule_id)
+                          return (
+                            <article key={candidate.candidate_key} style={{ borderTop: '1px solid var(--border-color, #333)', paddingTop: 12 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                                <strong style={{ fontSize: 13 }}>{schedule?.title || '일정 정보'} · {candidate.source_name || '출처 미상'}</strong>
+                                <span style={{ fontSize: 11, color: candidate.decision === 'duplicate' ? '#C58A48' : 'var(--muted-text, #999)' }}>{candidate.decision === 'duplicate' ? `중복 후보 · ${candidate.duplicate_reason || ''}` : candidate.category}</span>
+                              </div>
+                              <div style={{ display: 'grid', gap: 8 }}>
+                                <select value={draft.category || '기타'} onChange={(e) => updateEventReviewDraft(candidate, 'category', e.target.value)} style={{ width: '100%', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit' }}>
+                                  {['예매', '주차', '교통', '셔틀', '입장', '취소/변경', '기타'].map((category) => <option key={category} value={category}>{category}</option>)}
+                                </select>
+                                <input value={draft.title || ''} onChange={(e) => updateEventReviewDraft(candidate, 'title', e.target.value)} placeholder="정보 제목" style={{ width: '100%', boxSizing: 'border-box', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit' }} />
+                                <textarea value={draft.content || ''} onChange={(e) => updateEventReviewDraft(candidate, 'content', e.target.value)} rows={3} placeholder="정보 내용" style={{ width: '100%', boxSizing: 'border-box', padding: 9, borderRadius: 7, border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, #111)', color: 'inherit', resize: 'vertical', fontFamily: 'inherit' }} />
+                                {candidate.source_url && <a href={candidate.source_url} target="_blank" rel="noreferrer" className="reference-link" style={{ fontSize: 12 }}>원문 확인</a>}
+                                {candidate.matched_existing && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted-text, #999)' }}>기존 유사 항목: {candidate.matched_existing.title}</p>}
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7 }}>
+                                  <button type="button" className="delete-button" onClick={() => reviewEventInfoCandidate(run, candidate, 'reject')}>제외</button>
+                                  <button type="button" className="save-schedule-button" onClick={() => reviewEventInfoCandidate(run, candidate, 'approve')} disabled={candidate.decision === 'duplicate'}>승인</button>
+                                </div>
+                              </div>
+                            </article>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )
+                })}
+                </section>
               </div>
             )}
           </section>
@@ -5694,7 +8669,469 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               </div>
             )}
           </section>
-        ) : (
+        ) : page === 'archive' ? (() => {
+          const todayIso = getLocalTodayIso()
+          const nonRecurring = schedules.filter(
+            (s) => s.recurrence_type !== 'yearly' && !NON_PERFORMANCE_TYPES.includes(s.schedule_type)
+          )
+          const yearSet = new Set([String(new Date().getFullYear())])
+          nonRecurring.forEach((s) => {
+            if (s.event_date) yearSet.add(s.event_date.slice(0, 4))
+          })
+          const availableYears = [...yearSet].sort((a, b) => b.localeCompare(a))
+
+          const matchYear = (s) => archiveYear === 'all' || (s.event_date || '').startsWith(archiveYear)
+
+          const attendedAll = nonRecurring
+            .filter((s) => attendanceStatuses[s.id] === '참석' && matchYear(s))
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+          const attendedPast = attendedAll.filter((s) => (s.end_date || s.event_date || '') <= todayIso)
+          const attendedUpcoming = attendedAll.filter((s) => (s.end_date || s.event_date || '') > todayIso)
+
+          const typeCounts = {}
+          attendedPast.forEach((s) => {
+            const t = s.schedule_type || '기타'
+            typeCounts[t] = (typeCounts[t] || 0) + 1
+          })
+          const topTypeEntry = Object.entries(typeCounts).sort((a, b) => b[1] - a[1])[0]
+
+          const memberCounts = YB_MEMBERS.map((member) => ({
+            name: member,
+            count: attendedPast.filter((s) => Array.isArray(s.members) && s.members.includes(member)).length,
+          }))
+          const maxMemberCount = Math.max(1, ...memberCounts.map((m) => m.count))
+          const hasUnlabeledMembers = attendedPast.some((s) => !Array.isArray(s.members) || s.members.length === 0)
+
+          const songCountMap = new Map()
+          attendedPast.forEach((schedule) => {
+            const songs = parseSetlistLines(schedule.setlist)
+            if (!songs.length) return
+            const seenInShow = new Set()
+            songs.forEach((song) => {
+              const key = song.replace(/\s+/g, '').toLowerCase()
+              if (!key || seenInShow.has(key)) return
+              seenInShow.add(key)
+              const current = songCountMap.get(key)
+              if (current) {
+                current.count += 1
+              } else {
+                songCountMap.set(key, { title: song, count: 1 })
+              }
+            })
+          })
+          const topHeardSongs = [...songCountMap.values()].sort(
+            (a, b) => b.count - a.count || a.title.localeCompare(b.title, 'ko')
+          )
+          const maxSongCount = Math.max(1, ...topHeardSongs.map((s) => s.count))
+          const displayedTopSongs = showAllTopSongs ? topHeardSongs : topHeardSongs.slice(0, 10)
+
+          const setlistQuery = archiveSearch.trim().toLowerCase()
+          const setlistSchedules = nonRecurring
+            .filter((s) => String(s.setlist || '').trim().length > 0 && matchYear(s))
+            .filter((s) => {
+              if (!setlistQuery) return true
+              return (
+                String(s.title || '').toLowerCase().includes(setlistQuery) ||
+                String(s.place || '').toLowerCase().includes(setlistQuery) ||
+                String(s.setlist || '').toLowerCase().includes(setlistQuery)
+              )
+            })
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+
+          const schedulesWithoutSetlist = nonRecurring
+            .filter((s) => !String(s.setlist || '').trim())
+            .sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''))
+
+          return (
+            <section className="schedule-list-page archive-page">
+              <div className="list-page-header">
+                <div>
+                  <p className="page-eyebrow">ARCHIVE &amp; RECAP</p>
+                  <h1>아카이브 · 내 리캡</h1>
+                  <p className="page-description">
+                    내가 다녀온 YB 무대 기록과 멤버별 만남, 공연 셋리스트를 한곳에 모아봅니다.
+                  </p>
+                </div>
+              </div>
+
+              <div className="archive-tabs" role="tablist" aria-label="아카이브 메뉴">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={archiveTab === 'recap'}
+                  className={archiveTab === 'recap' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => setArchiveTab('recap')}
+                >
+                  내 참석 리캡
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={archiveTab === 'setlist'}
+                  className={archiveTab === 'setlist' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => setArchiveTab('setlist')}
+                >
+                  셋리스트 아카이브 ({nonRecurring.filter((s) => String(s.setlist || '').trim()).length})
+                </button>
+              </div>
+
+              <div className="archive-filter-row">
+                <div className="archive-year-chips" role="group" aria-label="연도 선택">
+                  <button
+                    type="button"
+                    className={archiveYear === 'all' ? 'archive-year-chip active' : 'archive-year-chip'}
+                    onClick={() => setArchiveYear('all')}
+                  >
+                    전체 기간
+                  </button>
+                  {availableYears.map((y) => (
+                    <button
+                      type="button"
+                      key={y}
+                      className={archiveYear === y ? 'archive-year-chip active' : 'archive-year-chip'}
+                      onClick={() => setArchiveYear(y)}
+                    >
+                      {y}년
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {archiveTab === 'recap' ? (
+                !session?.user ? (
+                  <div className="archive-card" style={{ textAlign: 'center', padding: '28px 18px' }}>
+                    <p style={{ margin: '0 0 12px', color: '#bbb', fontSize: 13 }}>
+                      로그인 후 일정에서 <strong>참석</strong>을 체크하면 다녀온 공연 횟수와 멤버별 만남 기록이 자동으로 쌓입니다.
+                    </p>
+                    <div>
+                      <button type="button" className="login-required-button" style={{ width: 'auto', padding: '10px 18px' }} onClick={openAuthPrompt}>
+                        로그인하고 내 리캡 보기
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="recap-stats-grid">
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">다녀온 YB 무대</span>
+                        <strong className="recap-stat-value">{attendedPast.length}회</strong>
+                        <span className="recap-stat-sub">앞으로 갈 예정 {attendedUpcoming.length}건</span>
+                      </div>
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">가장 많이 본 유형</span>
+                        <strong className="recap-stat-value" style={{ fontSize: 20 }}>
+                          {topTypeEntry ? topTypeEntry[0] : '-'}
+                        </strong>
+                        <span className="recap-stat-sub">
+                          {topTypeEntry ? `${topTypeEntry[1]}회 참석` : '다녀온 일정이 쌓이면 표시돼요'}
+                        </span>
+                      </div>
+                      <div className="recap-stat-card">
+                        <span className="recap-stat-label">가장 많이 들은 곡</span>
+                        <strong className="recap-stat-value" style={{ fontSize: 19, overflowWrap: 'anywhere' }}>
+                          {topHeardSongs[0] ? topHeardSongs[0].title : '-'}
+                        </strong>
+                        <span className="recap-stat-sub">
+                          {topHeardSongs[0]
+                            ? `${topHeardSongs[0].count}회 · 총 ${topHeardSongs.length}곡 관람`
+                            : '셋리스트가 등록되면 집계돼요'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="recap-members-card">
+                      <div className="recap-members-head">
+                        <strong>멤버별 만난 횟수</strong>
+                        <span>{hasUnlabeledMembers ? '참가 멤버가 표시된 일정 기준' : '다녀온 공연 기준'}</span>
+                      </div>
+                      <div className="recap-member-grid">
+                        {memberCounts.map((member) => (
+                          <div className="recap-member-item" key={member.name}>
+                            <div className="recap-member-top">
+                              <strong>{member.name}</strong>
+                              <span>{member.count}회</span>
+                            </div>
+                            <div className="recap-member-bar">
+                              <i style={{ width: `${member.count ? Math.max(12, Math.round((member.count / maxMemberCount) * 100)) : 0}%` }} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="recap-members-card">
+                      <div className="recap-members-head">
+                        <strong>내가 가장 많이 들은 곡 순위</strong>
+                        <span>내가 참석한 공연 셋리스트 기준 · 총 {topHeardSongs.length}곡</span>
+                      </div>
+                      {topHeardSongs.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: 12.5, color: '#888', lineHeight: 1.5 }}>
+                          참석한 공연에 셋리스트가 등록되면 가장 많이 들은 곡 순위가 자동으로 집계됩니다.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="recap-songs-list">
+                            {displayedTopSongs.map((song, idx) => (
+                              <div className="recap-song-row" key={song.title}>
+                                <span className={idx < 3 ? 'recap-song-rank is-top' : 'recap-song-rank'}>
+                                  {idx + 1}
+                                </span>
+                                <div className="recap-song-main">
+                                  <strong className="recap-song-title">{song.title}</strong>
+                                  <div className="recap-song-bar">
+                                    <i style={{ width: `${Math.max(12, Math.round((song.count / maxSongCount) * 100))}%` }} />
+                                  </div>
+                                </div>
+                                <span className="recap-song-count">{song.count}회</span>
+                              </div>
+                            ))}
+                          </div>
+                          {topHeardSongs.length > 10 && (
+                            <div style={{ display: 'flex', justifyContent: 'center' }}>
+                              <button
+                                type="button"
+                                className="archive-card-btn"
+                                onClick={() => setShowAllTopSongs((prev) => !prev)}
+                              >
+                                {showAllTopSongs ? '상위 10곡만 보기' : `전체 ${topHeardSongs.length}곡 모두 보기`}
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {attendedUpcoming.length > 0 && (
+                      <div className="archive-list">
+                        <strong style={{ fontSize: 14, color: '#ddd' }}>앞으로 갈 예정 ({attendedUpcoming.length})</strong>
+                        {attendedUpcoming.map((schedule) => (
+                          <article className="archive-card" key={schedule.id}>
+                            <div className="archive-card-top">
+                              <div className="archive-card-meta">
+                                <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                  {schedule.schedule_type}
+                                </span>
+                                <span>{formatDateText(schedule.event_date)}</span>
+                                {schedule.stage_time && <span>· YB 무대 {schedule.stage_time}</span>}
+                                {schedule.place && <span>· {schedule.place}</span>}
+                              </div>
+                              <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                일정 보기
+                              </button>
+                            </div>
+                            <h3 className="archive-card-title">{schedule.title}</h3>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="archive-list">
+                      <strong style={{ fontSize: 14, color: '#ddd' }}>다녀온 공연 기록 ({attendedPast.length})</strong>
+                      {attendedPast.length === 0 ? (
+                        <div className="empty-list" style={{ padding: '32px 16px' }}>
+                          아직 참석 완료로 기록된 지난 일정이 없습니다. 일정 상세 화면에서 <strong>참석</strong>을 눌러 기록해 보세요!
+                        </div>
+                      ) : (
+                        attendedPast.map((schedule) => {
+                          const songs = parseSetlistLines(schedule.setlist)
+                          return (
+                            <article className="archive-card" key={schedule.id}>
+                              <div className="archive-card-top">
+                                <div className="archive-card-meta">
+                                  <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                    {schedule.schedule_type}
+                                  </span>
+                                  <span>{formatDateText(schedule.event_date)}</span>
+                                  {schedule.place && <span>· {schedule.place}</span>}
+                                </div>
+                                <span className="archive-attended-badge">✓ 참석</span>
+                              </div>
+                              <h3 className="archive-card-title">{schedule.title}</h3>
+                              {Array.isArray(schedule.members) && schedule.members.length > 0 && (
+                                <div className="yb-member-pills">
+                                  {schedule.members.map((m) => (
+                                    <span className="yb-member-pill" key={m}>{m}</span>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="archive-card-actions">
+                                <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                  일정 상세
+                                </button>
+                                {songs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="archive-card-btn"
+                                    onClick={() => {
+                                      setFocusedArchiveScheduleId(schedule.id)
+                                      setArchiveTab('setlist')
+                                    }}
+                                  >
+                                    셋리스트 보기 ({songs.length}곡) →
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          )
+                        })
+                      )}
+                    </div>
+                  </>
+                )
+              ) : (
+                <>
+                  <div className="event-info-search-wrap">
+                    <input
+                      type="text"
+                      className="event-info-search-input"
+                      value={archiveSearch}
+                      onChange={(e) => setArchiveSearch(e.target.value)}
+                      placeholder="공연명·장소·곡명으로 셋리스트 검색"
+                      aria-label="셋리스트 검색"
+                    />
+                    {archiveSearch && (
+                      <button
+                        type="button"
+                        className="event-info-search-clear"
+                        onClick={() => setArchiveSearch('')}
+                        aria-label="검색어 지우기"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {setlistSchedules.length === 0 ? (
+                    <div className="empty-list" style={{ padding: '40px 16px' }}>
+                      {archiveSearch
+                        ? '검색어와 일치하는 셋리스트가 없습니다.'
+                        : '아직 아카이빙된 셋리스트가 없습니다.'}
+                    </div>
+                  ) : (
+                    <div className="archive-list">
+                      {setlistSchedules.map((schedule) => {
+                        const songs = parseSetlistLines(schedule.setlist)
+                        const isFocused = focusedArchiveScheduleId === schedule.id
+                        return (
+                          <article
+                            key={schedule.id}
+                            className={isFocused ? 'archive-card is-focused' : 'archive-card'}
+                          >
+                            <div className="archive-card-top">
+                              <div className="archive-card-meta">
+                                <span className="archive-type-tag" style={{ backgroundColor: TYPE_COLORS[schedule.schedule_type] || '#666' }}>
+                                  {schedule.schedule_type}
+                                </span>
+                                <span>{formatDateText(schedule.event_date)}</span>
+                                {schedule.place && <span>· {schedule.place}</span>}
+                                <span>· {songs.length}곡</span>
+                              </div>
+                              {attendanceStatuses[schedule.id] === '참석' && (
+                                <span className="archive-attended-badge">✓ 내가 본 공연</span>
+                              )}
+                            </div>
+
+                            <h3 className="archive-card-title">{schedule.title}</h3>
+
+                            {Array.isArray(schedule.members) && schedule.members.length > 0 && (
+                              <div className="yb-member-pills">
+                                {schedule.members.map((m) => (
+                                  <span className="yb-member-pill" key={m}>{m}</span>
+                                ))}
+                              </div>
+                            )}
+
+                            <ol className="archive-setlist-ol">
+                              {songs.map((song, idx) => (
+                                <li key={`${schedule.id}-${idx}`}>
+                                  <span className="archive-setlist-num">{String(idx + 1).padStart(2, '0')}</span>
+                                  <span>{song}</span>
+                                </li>
+                              ))}
+                            </ol>
+
+                            <div className="archive-card-actions">
+                              <button type="button" className="archive-card-btn" onClick={() => handleEventClick(schedule, schedule.event_date)}>
+                                일정 상세 보기
+                              </button>
+                              {isAdmin && (
+                                <button type="button" className="archive-card-btn" onClick={() => openSetlistEditor(schedule)}>
+                                  셋리스트 수정
+                                </button>
+                              )}
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {isAdmin && editingSetlistSchedule && (
+                    <form className="archive-card" onSubmit={handleSaveSetlistOnly} style={{ borderColor: '#7b202d' }}>
+                      <div className="archive-card-top">
+                        <div>
+                          <strong style={{ fontSize: 14, color: '#fff' }}>셋리스트 등록 · 수정</strong>
+                          <p style={{ margin: '4px 0 0', fontSize: 12, color: '#aaa' }}>
+                            {formatDateText(editingSetlistSchedule.event_date)} · {editingSetlistSchedule.title}
+                          </p>
+                        </div>
+                        <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
+                          닫기
+                        </button>
+                      </div>
+                      <textarea
+                        value={setlistDraft}
+                        onChange={(e) => setSetlistDraft(e.target.value)}
+                        rows={6}
+                        placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 9, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13, lineHeight: 1.55, fontFamily: 'inherit', resize: 'vertical' }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
+                          취소
+                        </button>
+                        <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px', height: 36 }} disabled={setlistSaving}>
+                          {setlistSaving ? '저장 중…' : '셋리스트 저장'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isAdmin && schedulesWithoutSetlist.length > 0 && !editingSetlistSchedule && (
+                    <div className="archive-admin-add-box">
+                      <span style={{ fontSize: 12, color: '#aaa' }}>공연 끝난 일정에 셋리스트 등록하기</span>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', justifyContent: 'flex-end' }}>
+                        <select
+                          value={archiveAddScheduleId}
+                          onChange={(e) => setArchiveAddScheduleId(e.target.value)}
+                          style={{ minWidth: 180, flex: '1 1 180px', maxWidth: 320, padding: '7px 10px', borderRadius: 8, border: '1px solid #353535', background: '#161616', color: '#fff', fontSize: 12 }}
+                        >
+                          <option value="">일정 선택…</option>
+                          {schedulesWithoutSetlist.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.event_date} · {s.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="archive-card-btn"
+                          disabled={!archiveAddScheduleId}
+                          onClick={() => {
+                            const target = schedulesWithoutSetlist.find((s) => String(s.id) === String(archiveAddScheduleId))
+                            if (target) openSetlistEditor(target)
+                          }}
+                        >
+                          셋리스트 작성
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )
+        })() : (
           <section className="calendar-section">
             <div className="calendar-header">
               <div className="calendar-title-row" style={{ position: 'relative' }}>
@@ -5845,15 +9282,15 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   aria-label="Calendar view"
                 >
                   <option value="month">
-                    Month
+                    월간
                   </option>
 
                   <option value="week">
-                    Week
+                    주간
                   </option>
 
                   <option value="agenda">
-                    Agenda
+                    목록
                   </option>
                 </select>
               </div>
@@ -5876,6 +9313,49 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 {scheduleLoadError}
               </div>
             )}
+
+            {(() => {
+              const todayIso = getLocalTodayIso()
+              const nextSchedule = calendarSchedules
+                .filter((s) => s.schedule_type !== '기념일' && (s.end_date || s.event_date || '') >= todayIso)
+                .sort((a, b) => (a.event_date || '').localeCompare(b.event_date || '') || (a.event_time || '99:99').localeCompare(b.event_time || '99:99'))[0]
+              if (!nextSchedule) return null
+              const targetDate = new Date(`${nextSchedule.event_date}T00:00:00`)
+              const baseDate = new Date(`${todayIso}T00:00:00`)
+              const diffDays = Math.round((targetDate - baseDate) / 86400000)
+              const ddayLabel = diffDays <= 0 ? 'D-DAY' : `D-${diffDays}`
+              return (
+                <button
+                  type="button"
+                  className="next-schedule-banner"
+                  onClick={() => handleEventClick(nextSchedule, nextSchedule.event_date)}
+                >
+                  <div className="next-schedule-main">
+                    <div className="next-schedule-top">
+                      <span className="next-schedule-dday">{ddayLabel}</span>
+                      <span
+                        className="next-schedule-type"
+                        style={{ backgroundColor: TYPE_COLORS[nextSchedule.schedule_type] || '#666' }}
+                      >
+                        {nextSchedule.schedule_type}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#9c8b8e' }}>다가오는 다음 일정</span>
+                    </div>
+                    <strong className="next-schedule-title">{nextSchedule.title}</strong>
+                    <span className="next-schedule-meta">
+                      {formatDateText(nextSchedule.event_date)}
+                      {nextSchedule.stage_time
+                        ? ` · YB 무대 ${nextSchedule.stage_time}`
+                        : nextSchedule.event_time
+                          ? ` · ${nextSchedule.event_time.slice(0, 5)}`
+                          : ''}
+                      {nextSchedule.place ? ` · ${nextSchedule.place}` : ''}
+                    </span>
+                  </div>
+                  <span className="next-schedule-arrow" aria-hidden="true">›</span>
+                </button>
+              )
+            })()}
 
             <div className="calendar-tools">
               <div className="calendar-search">
@@ -5929,6 +9409,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     {TYPE_OPTIONS.map((type) => (
                       <label key={type} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 2px', cursor: 'pointer' }}>
                         <input type="checkbox" checked={filterTypes.includes(type)} onChange={(e) => setFilterTypes((prev) => e.target.checked ? [...prev, type] : prev.filter((item) => item !== type))} />
+                        <i className="calendar-legend-dot" style={{ backgroundColor: TYPE_COLORS[type] || '#999' }} />
                         <span>{type}</span>
                       </label>
                     ))}
@@ -6489,6 +9970,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }}
         >
           <div
+            ref={detailSheetRef}
             className={`bottom-sheet schedule-view-sheet ${selectedSchedule ? 'schedule-detail-sheet' : 'schedule-selection-sheet'}`}
             onClick={(e) =>
               e.stopPropagation()
@@ -6497,13 +9979,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             <div className="sheet-handle" />
 
             <div className="sheet-header">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                }}
-              >
+              <div className="sheet-header-title-wrap">
                 {selectedSchedule && (
                   <button
                     type="button"
@@ -6520,13 +9996,20 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </button>
                 )}
 
-                <h2>
-                  {selectedSchedule
-                    ? selectedSchedule.title
-                    : formatDateText(
-                        selectedDate
-                      )}
-                </h2>
+                {selectedSchedule ? (
+                  <span
+                    className="detail-type"
+                    style={{
+                      marginBottom: 0,
+                      backgroundColor:
+                        TYPE_COLORS[selectedSchedule.schedule_type] || '#999',
+                    }}
+                  >
+                    {selectedSchedule.schedule_type}
+                  </span>
+                ) : (
+                  <h2>{formatDateText(selectedDate)}</h2>
+                )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -6624,187 +10107,234 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     selectedSchedule.id
                   }
                 >
-                  <div
-                    className="detail-type"
-                    style={{
-                      backgroundColor:
-                        TYPE_COLORS[
-                          selectedSchedule
-                            .schedule_type
-                        ] ||
-                        '#999',
-                    }}
-                  >
-                    {
-                      selectedSchedule.schedule_type
-                    }
-                  </div>
-
-                  <h3>
+                  <h3 style={{ marginBottom: visibleDetailTabs.length > 1 ? 0 : 14 }}>
                     {selectedSchedule.title}
                   </h3>
 
-                  
-
-                  <div className="detail-row">
-                    <strong>
-                      일시
-                    </strong>
-
-                    <span>
-                      {formatScheduleDateTime(
-                        selectedSchedule
-                      )}
-                    </span>
-                  </div>
-
-                  {selectedSchedule.place && (
-                    <div className="detail-row">
-                      <strong>
-                        장소
-                      </strong>
-
-                      {selectedSchedule.address ? (
-                        <a
-                          className="place-link"
-                          href={getAddressHref(
-                            selectedSchedule.address
-                          )}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {selectedSchedule.place}
-                        </a>
-                      ) : (
-                        <span className="place-text">
-                          {selectedSchedule.place}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {selectedSchedule.details && (
-                    <div className="detail-section">
-                      <strong>
-                        참고 사항
-                      </strong>
-
-                      <p>
-                        {
-                          selectedSchedule.details
-                        }
-                      </p>
-                    </div>
-                  )}
-
-                  {selectedSchedule.related_link && (
-                    <div className="detail-section">
-                      <strong>
-                        참고 링크
-                      </strong>
-
-                      <a
-                        className="reference-link"
-                        href={
-                          selectedSchedule.related_link
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {selectedSchedule.related_link_text ||
-                          '링크 열기'}
-                      </a>
-                    </div>
-                  )}
-
-
-                  {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
-                    <section className="personal-notes-section" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
-                        <strong style={{ fontSize: 15 }}>내 기록</strong>
-                        <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>참석 여부와 메모는 나만 볼 수 있어요.</span>
-                      </div>
-
-                      {session?.user ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                          <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {['참석', '미정', '불참'].map((status) => (
-                              <button
-                                type="button"
-                                key={status}
-                                className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
-                                onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
-                              >
-                                {getAttendanceIcon(status)} {status}
-                              </button>
-                            ))}
-                            {attendanceStatuses[selectedSchedule.id] && (
-                              <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
-                                선택 해제
-                              </button>
+                  {visibleDetailTabs.length > 1 && (
+                    <div className="detail-tabs" role="tablist" aria-label="일정 상세 정보 탭">
+                      {visibleDetailTabs.map((tab) => {
+                        const isActive = activeDetailTab === tab.key
+                        const count = tab.key === 'basic' ? 0 : (groupedEventInfo[tab.key] || []).length
+                        return (
+                          <button
+                            type="button"
+                            role="tab"
+                            key={tab.key}
+                            aria-selected={isActive}
+                            className={isActive ? 'detail-tab active' : 'detail-tab'}
+                            onClick={() => handleDetailTabChange(tab.key)}
+                          >
+                            <span>{tab.label}</span>
+                            {tab.key !== 'basic' && (
+                              <span className="detail-tab-count">{count}</span>
                             )}
-                          </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
 
-                          <div className="memo-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
-                            <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--muted-text, #929292)', flexShrink: 0 }}>메모</span>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <textarea
-                                value={memoText[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? ''}
-                                onFocus={(e) => {
-                                  if (editingMemoId !== selectedSchedule.id) {
-                                    setEditingMemoId(selectedSchedule.id)
-                                    setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: prev[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? '' }))
-                                  }
-                                  e.target.style.height = 'auto'
-                                  e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
-                                }}
-                                onChange={(e) => {
-                                  setEditingMemoId(selectedSchedule.id)
-                                  setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: e.target.value }))
-                                  e.target.style.height = 'auto'
-                                  e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
-                                }}
-                                placeholder="간단한 메모를 남겨 보세요"
-                                rows={1}
-                                aria-label="개인 메모"
-                                style={{ display: 'block', width: '100%', boxSizing: 'border-box', resize: 'none', overflow: 'hidden', minHeight: 36, padding: '8px 10px', border: '1px solid var(--border-color, #303030)', borderRadius: 8, outline: 'none', background: 'var(--input-bg, #111111)', color: 'inherit', fontSize: 12, lineHeight: 1.45, fontFamily: 'inherit' }}
-                              />
-                              {(editingMemoId === selectedSchedule.id || !memos[selectedSchedule.id]) && (
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7, marginTop: 4 }}>
-                                  {memos[selectedSchedule.id] && (
-                                    <button type="button" onClick={() => handleDeleteMemo(selectedSchedule.id)} style={{ border: 0, background: 'transparent', color: 'var(--muted-text, #929292)', fontSize: 11, padding: '3px 5px', cursor: 'pointer' }}>삭제</button>
-                                  )}
-                                  <button type="button" className="memo-save-button" onClick={() => handleSaveMemo(selectedSchedule.id)} disabled={memoSaving === selectedSchedule.id || !(memoText[selectedSchedule.id] || '').trim()} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                    {memoSaving === selectedSchedule.id ? '저장 중…' : '저장'}
-                                  </button>
-                                </div>
-                              )}
+                  {activeDetailTab === 'basic' ? (
+                    <div className="detail-tab-panel detail-tab-panel-basic" role="tabpanel">
+                      <div className="detail-meta-card">
+                        <div className="detail-meta-row">
+                          <strong className="detail-meta-label">일시</strong>
+                          <span className="detail-meta-value">
+                            {formatScheduleDateTime(selectedSchedule)}
+                          </span>
+                        </div>
+
+                        {selectedSchedule.place && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">장소</strong>
+                            <span className="detail-meta-value">
+                              <a
+                                className="place-link"
+                                href={getAddressHref(selectedSchedule.address || selectedSchedule.place)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {selectedSchedule.place} ↗
+                              </a>
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedSchedule.stage_time && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">YB 무대</strong>
+                            <span className="detail-meta-value">
+                              <span className="yb-stage-highlight">{selectedSchedule.stage_time}</span>
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedSchedule.rehearsal_time && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">리허설</strong>
+                            <span className="detail-meta-value">{selectedSchedule.rehearsal_time}</span>
+                          </div>
+                        )}
+
+                        {Array.isArray(selectedSchedule.members) && selectedSchedule.members.length > 0 && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">참가 멤버</strong>
+                            <div className="detail-meta-value">
+                              <div className="yb-member-pills">
+                                {selectedSchedule.members.map((member) => (
+                                  <span className="yb-member-pill" key={member}>{member}</span>
+                                ))}
+                              </div>
                             </div>
                           </div>
+                        )}
+
+                        {(() => {
+                          const autoOfficialUrl = !selectedSchedule.related_link
+                            ? (eventInfoItems.find((item) => item.source_url)?.source_url || '')
+                            : ''
+                          const linkHref = selectedSchedule.related_link || autoOfficialUrl
+                          if (!linkHref) return null
+                          const linkText = selectedSchedule.related_link
+                            ? (selectedSchedule.related_link_text || '링크 열기')
+                            : '공식 안내 페이지'
+                          return (
+                            <div className="detail-meta-row">
+                              <strong className="detail-meta-label">참고 링크</strong>
+                              <span className="detail-meta-value">
+                                <a
+                                  className="reference-link"
+                                  href={linkHref}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {linkText} ↗
+                                </a>
+                              </span>
+                            </div>
+                          )
+                        })()}
+
+                        {selectedSchedule.details && (
+                          <div className="detail-meta-row">
+                            <strong className="detail-meta-label">참고 사항</strong>
+                            <div className="detail-meta-value">
+                              <p>{selectedSchedule.details}</p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {eventInfoLoading && (
+                        <p className="event-info-loading">상세 안내 탭을 불러오는 중…</p>
+                      )}
+
+                      {!selectedSchedule.isRecurringVirtual && !selectedSchedule.isRecurringInstance && (
+                        <section className="personal-notes-section" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
+                          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+                            <strong style={{ fontSize: 15 }}>내 기록</strong>
+                            <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>참석 여부와 메모는 나만 볼 수 있어요.</span>
+                          </div>
+
+                          {session?.user ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                              <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                {['참석', '미정', '불참'].map((status) => (
+                                  <button
+                                    type="button"
+                                    key={status}
+                                    className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
+                                    onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
+                                  >
+                                    {getAttendanceIcon(status)} {status}
+                                  </button>
+                                ))}
+                                {attendanceStatuses[selectedSchedule.id] && (
+                                  <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
+                                    선택 해제
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="memo-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
+                                <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--muted-text, #929292)', flexShrink: 0 }}>메모</span>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <textarea
+                                    value={memoText[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? ''}
+                                    onFocus={(e) => {
+                                      if (editingMemoId !== selectedSchedule.id) {
+                                        setEditingMemoId(selectedSchedule.id)
+                                        setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: prev[selectedSchedule.id] ?? memos[selectedSchedule.id]?.content ?? '' }))
+                                      }
+                                      e.target.style.height = 'auto'
+                                      e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
+                                    }}
+                                    onChange={(e) => {
+                                      setEditingMemoId(selectedSchedule.id)
+                                      setMemoText((prev) => ({ ...prev, [selectedSchedule.id]: e.target.value }))
+                                      e.target.style.height = 'auto'
+                                      e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`
+                                    }}
+                                    placeholder="간단한 메모를 남겨 보세요"
+                                    rows={1}
+                                    aria-label="개인 메모"
+                                    style={{ display: 'block', width: '100%', boxSizing: 'border-box', resize: 'none', overflow: 'hidden', minHeight: 36, padding: '8px 10px', border: '1px solid var(--border-color, #303030)', borderRadius: 8, outline: 'none', background: 'var(--input-bg, #111111)', color: 'inherit', fontSize: 12, lineHeight: 1.45, fontFamily: 'inherit' }}
+                                  />
+                                  {(editingMemoId === selectedSchedule.id || !memos[selectedSchedule.id]) && (
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7, marginTop: 4 }}>
+                                      {memos[selectedSchedule.id] && (
+                                        <button type="button" onClick={() => handleDeleteMemo(selectedSchedule.id)} style={{ border: 0, background: 'transparent', color: 'var(--muted-text, #929292)', fontSize: 11, padding: '3px 5px', cursor: 'pointer' }}>삭제</button>
+                                      )}
+                                      <button type="button" className="memo-save-button" onClick={() => handleSaveMemo(selectedSchedule.id)} disabled={memoSaving === selectedSchedule.id || !(memoText[selectedSchedule.id] || '').trim()} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                        {memoSaving === selectedSchedule.id ? '저장 중…' : '저장'}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <button className="login-required-button" onClick={openAuthPrompt}>로그인하면 참석 여부와 개인 메모를 기록할 수 있어요</button>
+                          )}
+                        </section>
+                      )}
+
+                      {isAdmin && (
+                        <div className="admin-actions detail-admin-actions">
+                          {selectedSchedule.isRecurringVirtual || selectedSchedule.isRecurringInstance ? (
+                            <button type="button" onClick={() => openEditForm(selectedSchedule)}>
+                              수정
+                            </button>
+                          ) : (
+                            <>
+                              <button type="button" onClick={() => openEditForm(selectedSchedule)}>
+                                수정
+                              </button>
+                              <button type="button" className="delete-button" onClick={() => handleDeleteSchedule(selectedSchedule)}>
+                                삭제
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="review-open-button"
+                            onClick={() => {
+                              closeScheduleOverlay()
+                              setPage('event-review')
+                              loadEventReviewQueue()
+                            }}
+                          >
+                            관리자 정보 검토 열기
+                          </button>
                         </div>
-                      ) : (
-                        <button className="login-required-button" onClick={openAuthPrompt}>로그인하면 참석 여부와 개인 메모를 기록할 수 있어요</button>
                       )}
-                    </section>
-                  )}
-
-
-                  {isAdmin && (
-                    <div className="admin-actions">
-                      {selectedSchedule.isRecurringVirtual || selectedSchedule.isRecurringInstance ? (
-                        <button onClick={() => openEditForm(selectedSchedule)}>
-                          수정
-                        </button>
-                      ) : (
-                        <>
-                          <button onClick={() => openEditForm(selectedSchedule)}>
-                            수정
-                          </button>
-                          <button className="delete-button" onClick={() => handleDeleteSchedule(selectedSchedule)}>
-                            삭제
-                          </button>
-                        </>
-                      )}
+                    </div>
+                  ) : (
+                    <div className="detail-tab-panel" role="tabpanel">
+                      {renderEventInfoPanel(groupedEventInfo[activeDetailTab] || [], activeTabConfig, {
+                        showTabHint: true,
+                      })}
                     </div>
                   )}
                 </div>
@@ -7573,25 +11103,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       handleFormChange
                     }
                   >
-                    <option value="방송">
-                      방송
-                    </option>
-
-                    <option value="지역축제/행사">
-                      지역축제/행사
-                    </option>
-
-                    <option value="기념일">
-                      기념일
-                    </option>
-
-                    <option value="대학축제">
-                      대학축제
-                    </option>
-
-                    <option value="콘서트/팬미팅">
-                      콘서트/팬미팅
-                    </option>
+                    {TYPE_OPTIONS.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
@@ -7689,7 +11205,79 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                {!NON_PERFORMANCE_TYPES.includes(form.schedule_type) && (
+                  <>
+                    <label>
+                      YB 무대 시간
+                      <input
+                        name="stage_time"
+                        value={form.stage_time}
+                        onChange={handleFormChange}
+                        placeholder="예: 20:30 또는 20:30~21:20"
+                      />
+                    </label>
+
+                    <label>
+                      리허설 시간
+                      <input
+                        name="rehearsal_time"
+                        value={form.rehearsal_time}
+                        onChange={handleFormChange}
+                        placeholder="예: 15:00"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {form.schedule_type !== '기념일' && form.schedule_type !== '예매일정' && (
+                  <div className="form-member-field">
+                      <div className="form-member-head">
+                        <span>참가 멤버 (리캡 집계용)</span>
+                        <button
+                          type="button"
+                          className="form-member-all-btn"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              members:
+                                Array.isArray(prev.members) && prev.members.length === YB_MEMBERS.length
+                                  ? []
+                                  : [...YB_MEMBERS],
+                            }))
+                          }
+                        >
+                          {Array.isArray(form.members) && form.members.length === YB_MEMBERS.length
+                            ? '전체 해제'
+                            : '완전체 선택'}
+                        </button>
+                      </div>
+                      <div className="form-member-chips">
+                        {YB_MEMBERS.map((member) => {
+                          const selected = Array.isArray(form.members) && form.members.includes(member)
+                          return (
+                            <button
+                              type="button"
+                              key={member}
+                              className={selected ? 'form-member-chip active' : 'form-member-chip'}
+                              onClick={() =>
+                                setForm((prev) => {
+                                  const current = Array.isArray(prev.members) ? prev.members : []
+                                  const next = current.includes(member)
+                                    ? current.filter((m) => m !== member)
+                                    : [...current, member]
+                                  return { ...prev, members: next }
+                                })
+                              }
+                            >
+                              {member}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                )}
+
+                <label className="form-full-row">
                   장소
                   <input
                     name="place"
@@ -7701,19 +11289,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
-                  주소 / 지도
+                <label className="form-full-row">
+                  주소 / 지도 (선택)
                   <input
                     name="address"
                     value={form.address}
                     onChange={
                       handleFormChange
                     }
-                    placeholder="주소 또는 지도 링크"
+                    placeholder="비워두면 장소 이름으로 네이버 지도가 자동 연결됩니다"
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   참고 사항
                   <textarea
                     name="details"
@@ -7726,7 +11314,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   참고 링크 주소
                   <input
                     name="related_link"
@@ -7740,7 +11328,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   />
                 </label>
 
-                <label>
+                <label className="form-full-row">
                   링크 표시 문구
                   <input
                     name="related_link_text"

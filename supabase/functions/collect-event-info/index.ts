@@ -89,14 +89,18 @@ function classify(text: string): Category | null {
   // Emergency/safety notices must not be mistaken for ticket cancellation.
   if (/(응급|응급실|의무실|의료\s*지원|응급처치|구급|대피|대피소|비상구|안전 요원|안전요원|화재|낙뢰|강풍|폭우|침수|구조 요청|개인의 부주의로 발생한 사고|사고 및 피해에 대해서는)/i.test(text)) return "기타";
 
-  // Distinguish event cancellation/refunds from ordinary entry guidance.
-  if (/(행사|공연|축제|콘서트|개최|공식 일정).{0,24}(취소|연기|변경)|(?:취소|연기|延期).{0,24}(행사|공연|축제|콘서트|개최)|우천 취소|기상 악화로.{0,12}(취소|연기)|공연 시간 변경|행사 장소 변경|티켓.{0,12}(환불|취소)|예매.{0,12}(환불|취소)|환불|취소 수수료|취소 및 변경/i.test(text)) return "취소/변경";
+  // Distinguish event cancellation/schedule changes from ticket refunds/cancellations.
+  if (/(행사|공연|축제|콘서트|개최|공식 일정).{0,24}(취소|연기|변경)|(?:취소|연기|延期).{0,24}(행사|공연|축제|콘서트|개최)|우천 취소|기상 악화로.{0,12}(취소|연기)|공연 시간 변경|행사 장소 변경/i.test(text)) return "취소/변경";
+  if (/(티켓.{0,12}(환불|취소)|예매.{0,12}(환불|취소)|환불\s*수수료|취소\s*수수료|부분\s*취소|환불\s*규정|환불\s*안내)/i.test(text)) return "예매";
 
   // Strong parking headings win over incidental recommendations to use public transit.
   if (/(주차장.{0,12}(위치|요금|운영|이용)|(?:무료|유료)\s*주차장|주차\s*(?:요금|비용|위치|안내))/i.test(text)) return "주차";
 
   // Ticket-booth hours, gate opening, and required documents are entry logistics.
   if (/(티켓부스|티켓\s*부스)/i.test(text)) return "입장";
+
+  // Booking signup/payment flows mentioning phone verification belong under 예매, not 입장.
+  if (/(가입|패스권|결제를\s*하면|예매가\s*완료).{0,40}(본인\s*명의|본인\s*인증|예매|결제)|(본인\s*명의|본인\s*인증).{0,40}(가입|패스권|결제|예매가\s*완료)/i.test(text)) return "예매";
 
   // Entry-related FAQ takes priority over incidental mentions of ticket purchase.
   if (/(관람 연령|무료 입장|연령.{0,12}(입장|관람)|재입장|입장 준비물|입장 게이트|입장\s*팔찌|티켓부스.{0,20}(입장|신분증|모바일 티켓)|(?:신분증|모바일 티켓|예매내역서).{0,20}입장|입장.{0,20}(신분증|모바일 티켓|예매내역서)|관객 입장|입장 시간|입장 시작|입장 마감|입장 방법|입장 절차|입장 장소|반입|출입구|현장 입장|입장 확인|손목밴드|보안검색|본인\s*명의.{0,25}(휴대폰|휴대전화)|휴대폰.{0,25}(본인\s*인증|명의\s*확인|필요|본인\s*명의)|휴대전화.{0,25}(본인\s*인증|명의\s*확인|필요|본인\s*명의)|(?:휴대폰|휴대전화).{0,20}본인\s*명의|본인\s*인증.{0,20}(휴대폰|휴대전화)|성인인증|대기\s*명단|밤샘\s*대기|자리\s*맡|대리수령|재발급)/i.test(text)) return "입장";
@@ -117,6 +121,7 @@ function normalizeFaqTitle(title: string): string {
   const value = title.replace(/^Q\d+\s*/i, "").replace(/\s+/g, " ").trim();
   const rules: Array<[RegExp, string]> = [
     [/개인\s*(?:참가\s*)?신청|개인\s*신청/i, "개인 참가 신청 방법"],
+    [/(가입|패스권|결제를\s*하면|예매가\s*완료).*(본인\s*명의|본인\s*인증|예매|결제)/i, "예매 방법 및 본인 인증 안내"],
     [/(1인당|몇\s*매|대리\s*예매|본인\s*명의|휴대폰\s*인증)/i, "티켓 구매 수량 및 본인 인증 안내"],
     [/현장\s*구매|잔여\s*수량/i, "현장 티켓 구매 및 잔여 수량 안내"],
     [/티켓\s*양도|대리\s*수령/i, "티켓 양도 및 본인 확인 안내"],
@@ -153,7 +158,9 @@ function normalizeFaqTitle(title: string): string {
   for (const [pattern, replacement] of rules) {
     if (pattern.test(value)) return replacement;
   }
-  return value.replace(/[?？]\s*$/, " 안내");
+  return value
+    .replace(/(?:인가요|한가요|다른가요|은가요|을까요|신가요|던가요|건가요|되나요|하나요|있나요|없나요)[?？]?\s*$/i, " 안내")
+    .replace(/[?？]\s*$/, " 안내");
 }
 
 function scheduleTitle(segment: string): string {
@@ -176,7 +183,10 @@ function makeCandidate(
 ): Candidate | null {
   const normalized = content
     .replace(/^(?:질문|답변)\s*:\s*/g, "")
+    .replace(/^(?:네|아니오|아닙니다)[.,!]\s*/i, "")
     .replace(/\s*\+\s*/g, " ")
+    .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, "")
+    .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, "")
     .replace(/\s+/g, " ")
     .trim();
   if (normalized.length < minLength || normalized.length > maxLength) return null;
@@ -186,7 +196,7 @@ function makeCandidate(
   if (/[?？]\s*$/.test(normalized)) return null;
   if (/^[^.!。]{3,150}[?？]$/.test(normalized)) return null;
   if (/(?:^|\s)(?:Q\.|질문\s*:).{3,150}[?？]/i.test(normalized)) return null;
-  if (/개인정보처리방침|이용약관|로그인|회원가입|저작권|무단 전재|확대 보기|코스 미리보기|주변 맛집|기념품|굿즈|MD 상품|지급품|완주메달|지역상품권|협찬|스폰서|라인업|출연진|광고|이벤트 참여|팔로우.*태그|피크닉존/i.test(normalized)) return null;
+  if (/개인정보처리방침|이용약관|로그인|회원가입|저작권|무단 전재|확대 보기|코스 미리보기|주변 맛집|기념품|굿즈|MD 상품|지급품|완주메달|지역상품권|협찬|스폰서|라인업|출연진|광고|이벤트 참여|팔로우.*태그|피크닉존|즐길\s*수\s*있는\s*입장권입니다|마라톤만\s*즐길\s*수\s*있는\s*입장권입니다/i.test(normalized)) return null;
   if (/상황에 따라 변경될 수 있|주최 측 사정에 따라|자세한 내용은 추후|많은 관심과 참여|여러분의 성원|기대해 주세요|운영시간은?\s*추후\s*공지|추후\s*공지될\s*예정/i.test(normalized)) return null;
   if (/운영 시간 외.*(야간 대기|줄서기|고성방가)|운영시간 전에는 관계자 외.*접근을 자제/i.test(normalized)) return null;
 
@@ -1176,6 +1186,64 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
     result.push(item);
   }
 
+  const tokenSet = (text: string): Set<string> =>
+    new Set(
+      text
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .split(/\s+/)
+        .map((t) => t.replace(/(?:은|는|이|가|을|를|에|에서|의|로|으로|와|과|도|만)$/, ""))
+        .filter((t) => t.length >= 2),
+    );
+
+  const isNearDuplicateLine = (a: string, b: string): boolean => {
+    const keyA = normalizeForCompare(a);
+    const keyB = normalizeForCompare(b);
+    if (!keyA || !keyB) return false;
+    if (keyA === keyB) return true;
+
+    const routeA = a.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/);
+    const routeB = b.match(/([가-힣A-Za-z0-9()]+)\s*→\s*([가-힣A-Za-z0-9()]+)/);
+    if (routeA && routeB && (routeA[1] !== routeB[1] || routeA[2] !== routeB[2])) {
+      return false;
+    }
+
+    const shorter = keyA.length <= keyB.length ? keyA : keyB;
+    const longer = keyA.length > keyB.length ? keyA : keyB;
+    if (shorter.length >= 16 && longer.includes(shorter)) return true;
+    if (shorter.length >= 26 && keyA.slice(0, 24) === keyB.slice(0, 24)) return true;
+
+    const tokensA = tokenSet(a);
+    const tokensB = tokenSet(b);
+    const smallTokens = tokensA.size <= tokensB.size ? tokensA : tokensB;
+    const largeTokens = tokensA.size > tokensB.size ? tokensA : tokensB;
+    if (smallTokens.size >= 4) {
+      let overlap = 0;
+      for (const token of smallTokens) {
+        if (largeTokens.has(token)) overlap += 1;
+      }
+      if (overlap / smallTokens.size >= 0.62) return true;
+    }
+    return false;
+  };
+
+  const getLinePriority = (line: string): number => {
+    const text = line.trim();
+    if (!text) return 3;
+    if (/(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너)/.test(text)) {
+      return 3;
+    }
+    if (/https?:\/\//i.test(text) ||
+        /^(?:운행\s*기간|운영\s*시간|운영\s*일정|예매처|예매\s*오픈|접수\s*일정|티켓\s*가격|성인|초등학생|중고등학생|무료입장|지정석)/.test(text)) {
+      return 0;
+    }
+    if (/^(?:셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|입차\s*기준|장애인·국가유공자|티켓부스|관객\s*입장|단,\s*휠체어|반입\s*가능|좌식\s*의자|베리어프리존|재사용\s*용기|다회용기|아래\s*음식에\s*한하여)/.test(text) ||
+        (/(?:매시\s*\d|배차|\d{1,2}:\d{2}|\d[\d,]*\s*원)/.test(text) && !/(?:임진강역|불가|금지|제한|단속)/.test(text))) {
+      return 1;
+    }
+    return 2;
+  };
+
   const mergeGroup = (
     items: Candidate[],
     category: Category,
@@ -1187,21 +1255,29 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
       Number(priority.test(textOf(b))) - Number(priority.test(textOf(a)))
     );
     const lines: string[] = [];
-    const seen = new Set<string>();
     for (const item of ordered) {
       const pieces = splitForGrouping(item.content);
       // Preserve short labeled details when sentence splitting would detach them.
       const additions = pieces.length ? pieces : [item.content.trim()];
       for (const piece of additions) {
-        const key = normalizeForCompare(piece);
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        if (!normalizeForCompare(piece)) continue;
+        const dupIdx = lines.findIndex((existing) => isNearDuplicateLine(existing, piece));
+        if (dupIdx >= 0) {
+          if (piece.length > lines[dupIdx].length) {
+            lines[dupIdx] = piece;
+          }
+          continue;
+        }
         lines.push(piece);
       }
     }
     if (!lines.length) return;
+    const sortedLines = lines
+      .map((line, index) => ({ line, index, priority: getLinePriority(line) }))
+      .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+      .map((entry) => entry.line);
     let content = "";
-    for (const line of lines) {
+    for (const line of sortedLines) {
       const next = content ? `${content}\n${line}` : line;
       if (next.length > MAX_GROUPED_CONTENT_CHARS) break;
       content = next;
@@ -1246,9 +1322,8 @@ function groupTopicCandidates(candidates: Candidate[]): Candidate[] {
     let title = item.title;
     if (/(?:티켓\s*양도|대리수령|불법\s*양도)/i.test(body)) title = "티켓 양도 및 대리수령 안내";
     else if (/(?:실물\s*티켓|모바일\s*티켓)/i.test(body)) title = "실물·모바일 티켓 안내";
-    else if (/(?:지정석|좌석\s*번호)/i.test(body)) title = "지정석 예매 및 이용 안내";
+    else if (/(?:지정석|좌석\s*번호|티켓\s*가격|\d[\d,]*\s*원)/i.test(body)) title = "티켓 가격·좌석·권종 안내";
     else if (/(?:현장\s*구매|현장\s*판매)/i.test(body)) title = "현장 티켓 구매 안내";
-    else if (/(?:티켓\s*가격|\d[\d,]*\s*원)/i.test(body)) title = "티켓 가격 및 권종 안내";
     else if (/(?:예매처|예매\s*링크|접수\s*링크)/i.test(body)) title = "예매처 및 예매 방법 안내";
     result.push({ ...item, category: "예매", title: title.slice(0, 100) });
   }
@@ -1497,17 +1572,10 @@ function dedupeCandidateNoise(candidates: Candidate[]): Candidate[] {
         const preferredCategory = existing.category === "기타" && item.category !== "기타"
           ? item.category
           : existing.category;
-        const existingIsQ = /^Q\s*\d+\b/i.test(existing.title);
-        const itemIsQ = /^Q\s*\d+\b/i.test(item.title);
-        const existingLen = normalizeForCompare(existing.content).length;
-        const itemLen = normalizeForCompare(item.content).length;
-        let chosenItem = existing;
-        if (itemIsQ && !existingIsQ) {
-          chosenItem = item;
-        } else if (existingIsQ === itemIsQ && itemLen > existingLen * 1.15 && itemLen - existingLen >= 40) {
-          chosenItem = item;
-        }
-        kept[repeatedIndex] = { ...chosenItem, category: preferredCategory };
+        const fullerItem = normalizeForCompare(item.content).length > normalizeForCompare(existing.content).length
+          ? item
+          : existing;
+        kept[repeatedIndex] = { ...fullerItem, category: preferredCategory };
         continue;
       }
     }
@@ -1685,15 +1753,7 @@ Deno.serve(async (req: Request) => {
   let semanticDuplicatesMerged = 0;
   const semanticDuplicateMerges: Array<{ source_name: string; schedule_id: string; kept_title: string; removed_title: string; reason: string }> = [];
   const sourceStageDiagnostics: Array<Record<string, unknown>> = [];
-  let previewOnly = false;
-  try {
-    const body = await req.json();
-    if (body && typeof body === "object" && (body as Record<string, unknown>).preview_only === true) {
-      previewOnly = true;
-    }
-  } catch {
-    // Empty or non-JSON request body defaults to previewOnly = false.
-  }
+  const previewOnly = true;
   const sourceDiagnostics: Array<{
     source_name: string;
     page_url: string;
@@ -1742,12 +1802,14 @@ Deno.serve(async (req: Request) => {
     content: string;
     source_url: string;
     is_faq?: boolean;
-    decision: "would_insert" | "inserted" | "duplicate";
+    decision: "would_insert" | "duplicate";
     duplicate_reason?: string;
     matched_existing?: { title: string; content: string };
   }> = [];
   const errors: string[] = [];
-  const skippedReasons: string[] = [];
+
+  // Safety lock: this test build is preview-only regardless of request body.
+  // No event_info_items inserts or source last_checked_at updates can occur.
 
   try {
     const { data: sources, error: sourceError } = await supabase
@@ -1760,7 +1822,7 @@ Deno.serve(async (req: Request) => {
     for (const source of (sources ?? []) as Source[]) {
       if (isInstagramUrl(source.source_url)) {
         skippedSources++;
-        skippedReasons.push(`${source.source_name}: Instagram은 로그인/동적 페이지 제한으로 자동 수집을 건너뛰었습니다.`);
+        errors.push(`${source.source_name}: Instagram은 로그인/동적 페이지 제한으로 자동 수집을 건너뛰었습니다.`);
         continue;
       }
 
@@ -1922,14 +1984,6 @@ Deno.serve(async (req: Request) => {
         const existingRows = existing ?? [];
         const seenCandidateKeys = new Set<string>();
         const seenCandidates: Candidate[] = [];
-        const itemsToInsert: Array<{
-          schedule_id: string;
-          source_id: string;
-          category: Category;
-          title: string;
-          content: string;
-          source_url: string;
-        }> = [];
         for (const item of candidates) {
           const key = candidateKey(item.category, item.title, item.content);
           const alreadySeen = seenCandidateKeys.has(key);
@@ -1971,14 +2025,6 @@ Deno.serve(async (req: Request) => {
 
           seenCandidateKeys.add(key);
           seenCandidates.push(item);
-          itemsToInsert.push({
-            schedule_id: source.schedule_id,
-            source_id: source.id,
-            category: item.category,
-            title: item.title,
-            content: item.content,
-            source_url: item.source_url,
-          });
           candidatePreviews.push({
             source_name: source.source_name,
             schedule_id: source.schedule_id,
@@ -1989,25 +2035,12 @@ Deno.serve(async (req: Request) => {
             content: item.content,
             source_url: item.source_url,
             is_faq: item.is_faq === true,
-            decision: previewOnly ? "would_insert" : "inserted",
+            decision: "would_insert",
           });
         }
 
-        if (!previewOnly) {
-          if (itemsToInsert.length > 0) {
-            const { error: insertError } = await supabase
-              .from("event_info_items")
-              .insert(itemsToInsert);
-            if (insertError) throw insertError;
-            itemsFound += itemsToInsert.length;
-          }
-
-          const { error: sourceUpdateError } = await supabase
-            .from("event_info_sources")
-            .update({ last_checked_at: new Date().toISOString() })
-            .eq("id", source.id);
-          if (sourceUpdateError) throw sourceUpdateError;
-        }
+        // Deliberately preview-only: do not insert event_info_items and do not
+        // update event_info_sources.last_checked_at in this collector build.
       } catch (error) {
         errors.push(`${source.source_name}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -2057,8 +2090,7 @@ Deno.serve(async (req: Request) => {
       related_page_limit: MAX_RELATED_PAGES,
       faq_answer_block_limit: MAX_FAQ_ANSWER_BLOCKS,
       candidate_limit_per_source: MAX_CANDIDATES_PER_SOURCE,
-      collector_version: "v75",
-      skipped_reasons: skippedReasons,
+      collector_version: "v73",
       errors,
     });
   } catch (error) {
