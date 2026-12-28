@@ -102,7 +102,7 @@ function joinBrokenInfoLines(text) {
   const endsWithSentenceStop = /[.!?。:…\]]$/
   const endsWithSentenceVerb = /(?:입니다|됩니다|습니다|합니다|바랍니다|주세요|세요|시오|가요|나요|까요|어요|아요|해요|예요|에요|네요|군요|지요|죠|됨|함|음|임)$/
   const endsWithModifierOrParticle = /(?:하는|되는|있는|없는|같은|위한|통한|따른|및|또는|은|는|이|가|을|를|의|에|에서|로|으로|와|과|까지|부터)$/
-  const startsWithNewBlock = /^(?:[▶※\-*#]|\d{1,2}[.)]|https?:\/\/|[가-힣A-Za-z0-9()]+역\s*→|(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩|무료입장|주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내)\s*[:(])/
+  const startsWithNewBlock = /^(?:[▶※\-*#]|\d{1,2}[.)]|https?:\/\/|[가-힣A-Za-z0-9()]+역\s*→|(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩|무료입장|주차\s*요금|운영\s*시간|탑승\s*위치|배차\s*간격|소요\s*시간|운행\s*노선|운행\s*시간|유의\s*사항|이용\s*안내|위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품|무료\s*주차장|임시\s*주차장|유료\s*주차장|셔틀\s*탑승|도보\s*이동)\s*[:(]?|(?:반입\s*금지\s*물품|안전한\s*관람을\s*위해|현장\s*스태프|지정된\s*위치|하차\s*시|별도\s*보관에|개인이\s*반입한))/
 
   for (const line of rawLines) {
     if (merged.length > 0) {
@@ -490,17 +490,57 @@ function isNearDuplicateInfoLine(a, b) {
 
 function getInfoLinePriority(line) {
   const text = String(line || '').trim()
-  if (!text) return 2
+  if (!text) return 3
   const isSecondary =
-    /(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너)/.test(text)
-  if (isSecondary) return 2
+    /(?:현장\s*스태프|개인\s*소지품|지정된\s*위치\s*외|불법\s*주정차|불법주정차|단속이\s*진행|교통\s*혼잡|주차\s*공간\s*부족이\s*예상|연락처를\s*반드시|책임지지\s*않|별도\s*보관에\s*대해서는|폐기하거나|보관해주셔야|보관해주시기|현장\s*상황\s*및|교통\s*상황에\s*따라|안전\s*기준에\s*따라|지연될\s*수|조정될\s*수|변경될\s*수|최종\s*판단은|권장드립니다|권장합니다|유의하시기|협조\s*부탁|예방하기\s*위해|입장\s*전\s*보안검색|주의하시기|모든\s*정류장에는\s*안내\s*배너|대리\s*예매.*불가|타인\s*명의.*불가)/.test(text)
+  if (isSecondary) return 3
 
-  const isPrimary =
-    /^(?:운행\s*기간|운영\s*시간|운영\s*일정|입차\s*기준|예매\s*오픈|접수\s*일정|예매처|티켓\s*가격|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|장애인·국가유공자|셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|성인|초등학생|중고등학생|무료입장|지정석|단,\s*휠체어|반입\s*가능|좌식\s*의자|재사용\s*용기|다회용기|휠체어|순환하는\s*무료\s*셔틀)/.test(text) ||
+  const isTopCore =
+    /https?:\/\//i.test(text) ||
+    /^(?:운행\s*기간|운영\s*시간|운영\s*일정|예매처|예매\s*오픈|접수\s*일정|티켓\s*가격|성인|초등학생|중고등학생|무료입장|지정석)/.test(text)
+  if (isTopCore) return 0
+
+  const isCoreDetail =
+    /^(?:셔틀\s*탑승|문산역\s*배차|운정중앙역\s*배차|문산역\s*→\s*행사장|행사장\s*→\s*문산역|운정중앙역\s*→\s*행사장|행사장\s*→\s*운정중앙역|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|입차\s*기준|장애인·국가유공자|티켓부스|관객\s*입장|단,\s*휠체어|반입\s*가능|좌식\s*의자|베리어프리존|재사용\s*용기|다회용기|아래\s*음식에\s*한하여)/.test(text) ||
     (/(?:매시\s*\d|배차|\d{1,2}:\d{2}|\d[\d,]*\s*원)/.test(text) && !/(?:임진강역|불가|금지|제한|단속)/.test(text))
-  if (isPrimary) return 0
+  if (isCoreDetail) return 1
 
-  return 1
+  return 2
+}
+
+function isInfoSectionHeader(line) {
+  const text = String(line || '').trim()
+  return (
+    /^(?:위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품|무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|셔틀\s*탑승\s*가능\s*역|도보\s*이동\s*가능\s*역|아래\s*음식에\s*한하여\s*반입\s*가능합니다)\s*(?:[:：]|$)/.test(text) ||
+    /^(?:문산역|운정중앙역)\s*배차/.test(text)
+  )
+}
+
+function isAttachedToPreviousSection(prevLine, currLine) {
+  const prev = String(prevLine || '').trim()
+  const curr = String(currLine || '').trim()
+  if (!prev || !curr) return false
+  if (getInfoLinePriority(curr) === 3 || isInfoSectionHeader(curr)) return false
+
+  if (/^(?:위험물|이동·투척\s*물품|공연\s*방해\s*물품|음식물·음료|기타\s*금지\s*물품)\s*[:：]/.test(prev)) {
+    return !/^(?:관람\s*시|캠핑\s*의자|행사장\s*입장|주류를|베리어프리존|재사용\s*용기|단,\s*휠체어|카트,)/.test(curr)
+  }
+  if (/^유료\s*주차장\s*[:：]/.test(prev)) {
+    return /^(?:입차\s*기준|장애인·국가유공자)/.test(curr)
+  }
+  if (/^(?:문산역|운정중앙역)\s*배차/.test(prev)) {
+    return /→/.test(curr) && !/임진강역/.test(curr)
+  }
+  if (/^도보\s*이동\s*가능\s*역\s*[:：]/.test(prev)) {
+    return /임진강역/.test(curr)
+  }
+  if (/^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(prev)) {
+    return /^(?:문산역|운정중앙역)\s*\(/.test(curr)
+  }
+  if (/아래\s*음식에\s*한하여\s*반입\s*가능합니다/.test(prev)) {
+    return /^(?:다회용기|재사용\s*용기|견과류|이유식|미개봉)/.test(curr)
+  }
+  return false
 }
 
 function mergeEventInfoContents(contents) {
@@ -522,10 +562,44 @@ function mergeEventInfoContents(contents) {
       lines.push(line)
     }
   }
-  return lines
-    .map((line, index) => ({ line, index, priority: getInfoLinePriority(line) }))
+
+  // Remove redundant generic shuttle intro when concrete shuttle schedule/stops already exist
+  const hasConcreteShuttle = lines.some((l) => /(?:운행\s*기간|배차|셔틀\s*탑승\s*가능\s*역)/.test(l))
+  const filtered = hasConcreteShuttle && lines.length >= 3
+    ? lines.filter((l) => !/을\s*순환하는\s*무료\s*셔틀버스가\s*운행됩니다\.?$/.test(l))
+    : lines
+
+  // Ensure stray shuttle stop line (e.g. 운정중앙역(GTX-A) — 1번 출구에서 약 80m) stays right after 셔틀 탑승 가능 역
+  const shuttleStopIdx = filtered.findIndex((l) => /^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(l))
+  if (shuttleStopIdx >= 0) {
+    const unjeongStopIdx = filtered.findIndex((l, idx) => idx !== shuttleStopIdx && /^운정중앙역\s*\(GTX-A\)\s*—/.test(l))
+    if (unjeongStopIdx >= 0 && unjeongStopIdx !== shuttleStopIdx + 1) {
+      const [stopLine] = filtered.splice(unjeongStopIdx, 1)
+      const targetIdx = filtered.findIndex((l) => /^셔틀\s*탑승\s*가능\s*역\s*[:：]/.test(l)) + 1
+      filtered.splice(targetIdx, 0, stopLine)
+    }
+  }
+
+  // Group lines into logical sections so sub-items stay attached to their section header
+  const sections = []
+  for (const line of filtered) {
+    const currentSection = sections[sections.length - 1]
+    if (currentSection && isAttachedToPreviousSection(currentSection.lines[0], line)) {
+      currentSection.lines.push(line)
+    } else if (currentSection && isAttachedToPreviousSection(currentSection.lines[currentSection.lines.length - 1], line)) {
+      currentSection.lines.push(line)
+    } else {
+      sections.push({
+        priority: getInfoLinePriority(line),
+        index: sections.length,
+        lines: [line],
+      })
+    }
+  }
+
+  return sections
     .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
-    .map((entry) => entry.line)
+    .flatMap((section) => section.lines)
     .join('\n')
 }
 
@@ -590,10 +664,28 @@ function prepareEventInfoItems(rawItems) {
     }
   }
 
-  return [...mergedMap.values()].map((entry) => ({
-    ...entry,
-    content: mergeEventInfoContents(entry._contents),
-  }))
+  const cardPriority = (entry) => {
+    const title = String(entry?.displayTitle || entry?.title || '')
+    if (/예매처|예매\s*링크/.test(title)) return 0
+    if (/예매\s*오픈|접수\s*일정/.test(title)) return 1
+    if (/티켓\s*가격|권종|좌석/.test(title)) return 2
+    if (/예매\s*방법|본인\s*인증/.test(title)) return 3
+    if (/1인당|매수\s*제한/.test(title)) return 4
+    if (/양도|대리\s*수령/.test(title)) return 6
+    if (/취소|환불/.test(title)) return 7
+    if (/셔틀|주차/.test(title)) return 1
+    if (/대중교통|오시는\s*길/.test(title)) return 2
+    if (/티켓부스|입장\s*시간/.test(title)) return 1
+    if (/반입/.test(title)) return 5
+    return 4
+  }
+
+  return [...mergedMap.values()]
+    .map((entry) => ({
+      ...entry,
+      content: mergeEventInfoContents(entry._contents),
+    }))
+    .sort((a, b) => cardPriority(a) - cardPriority(b))
 }
 
 function splitReadableInfoBlocks(text) {
@@ -633,6 +725,26 @@ function splitReadableInfoBlocks(text) {
     }
   }
   return blocks
+}
+
+function buildStructuredInfoBlocks(text) {
+  const blocks = splitReadableInfoBlocks(text)
+  const structured = []
+  let activeHeader = ''
+  for (const block of blocks) {
+    if (isInfoSectionHeader(block)) {
+      activeHeader = block
+      structured.push({ text: block, isSubItem: false })
+      continue
+    }
+    if (activeHeader && isAttachedToPreviousSection(activeHeader, block)) {
+      structured.push({ text: block, isSubItem: true })
+      continue
+    }
+    activeHeader = ''
+    structured.push({ text: block, isSubItem: false })
+  }
+  return structured
 }
 
 function renderTextWithTimeAndLinks(text) {
@@ -1482,7 +1594,7 @@ function App() {
                   </button>
 
                   {expanded && (() => {
-                    const blocks = splitReadableInfoBlocks(item.content)
+                    const blocks = buildStructuredInfoBlocks(item.content)
                     const useBullets = blocks.length >= 2
                     return (
                       <div className="event-info-card-body">
@@ -1490,10 +1602,20 @@ function App() {
                           {blocks.map((block, bIdx) => (
                             <div
                               key={bIdx}
-                              className={useBullets ? 'event-info-block-item has-bullet' : 'event-info-block-item'}
+                              className={
+                                block.isSubItem
+                                  ? 'event-info-block-item is-subitem'
+                                  : useBullets
+                                    ? 'event-info-block-item has-bullet'
+                                    : 'event-info-block-item'
+                              }
                             >
-                              {useBullets && <span className="event-info-block-dot" aria-hidden="true">•</span>}
-                              <div className="event-info-block-text">{renderFormattedInfoLine(block)}</div>
+                              {block.isSubItem ? (
+                                <span className="event-info-sub-dash" aria-hidden="true">–</span>
+                              ) : (
+                                useBullets && <span className="event-info-block-dot" aria-hidden="true">•</span>
+                              )}
+                              <div className="event-info-block-text">{renderFormattedInfoLine(block.text)}</div>
                             </div>
                           ))}
                         </div>
@@ -6747,13 +6869,25 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         .event-info-block-item.has-bullet {
-          padding-bottom: 6px;
-          border-bottom: 1px solid #1b1b1b;
+          padding-top: 6px;
+          border-top: 1px solid #1b1b1b;
         }
 
-        .event-info-block-item.has-bullet:last-child {
-          padding-bottom: 0;
-          border-bottom: 0;
+        .event-info-block-item.has-bullet:first-child {
+          padding-top: 0;
+          border-top: 0;
+        }
+
+        .event-info-block-item.is-subitem {
+          padding-left: 16px;
+          margin-top: -2px;
+        }
+
+        .event-info-sub-dash {
+          flex: 0 0 auto;
+          color: #777;
+          font-size: 12px;
+          line-height: 1.65;
         }
 
         .event-info-block-dot {
