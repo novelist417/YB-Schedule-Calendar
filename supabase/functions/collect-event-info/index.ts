@@ -1758,15 +1758,48 @@ Deno.serve(async (req: Request) => {
       if (!userId) {
         authDebug = `사용자 확인 실패(${userError?.message ?? "no user"})`;
       } else {
-        const { data: profileData, error: profileError } = await supabase
+        let role: string | null = null;
+        let lastErr = "";
+
+        const { data: profileById, error: errById } = await supabase
           .from("profiles")
           .select("role")
           .eq("id", userId)
           .maybeSingle();
-        if (profileData?.role === "admin") {
+        if (profileById?.role) role = String(profileById.role);
+        if (errById?.message) lastErr = errById.message;
+
+        if (role !== "admin" && userData?.user?.email) {
+          const { data: profileByEmail, error: errByEmail } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("email", userData.user.email)
+            .maybeSingle();
+          if (profileByEmail?.role) role = String(profileByEmail.role);
+          if (errByEmail?.message) lastErr = errByEmail.message;
+        }
+
+        if (role !== "admin") {
+          const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+          if (anonKey) {
+            const userClient = createClient(SUPABASE_URL, anonKey, {
+              global: { headers: { Authorization: `Bearer ${token}` } },
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+            const { data: profileAsUser, error: errAsUser } = await userClient
+              .from("profiles")
+              .select("role")
+              .eq("id", userId)
+              .maybeSingle();
+            if (profileAsUser?.role) role = String(profileAsUser.role);
+            if (errAsUser?.message) lastErr = errAsUser.message;
+          }
+        }
+
+        if (role === "admin") {
           authorized = true;
         } else {
-          authDebug = `관리자 권한 없음(role=${profileData?.role ?? "null"}, err=${profileError?.message ?? "none"})`;
+          authDebug = `관리자 권한 없음(role=${role ?? "null"}, err=${lastErr || "none"})`;
         }
       }
     }
