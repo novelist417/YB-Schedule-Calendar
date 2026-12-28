@@ -27,6 +27,21 @@ const TYPE_OPTIONS = [
 
 const NON_PERFORMANCE_TYPES = ['기념일', '예매일정', '음원발매']
 
+function isAttendanceEligibleSchedule(schedule) {
+  if (!schedule) return false
+  if (schedule.isRecurringVirtual || schedule.isRecurringInstance) return false
+  if (schedule.recurrence_type === 'yearly') return false
+  const type = normalizeScheduleType(schedule.schedule_type)
+  if (NON_PERFORMANCE_TYPES.includes(type)) return false
+  if (type === '방송') {
+    const text = [schedule.title, schedule.calendar_title, schedule.place, schedule.details]
+      .filter(Boolean)
+      .join(' ')
+    return /(?:녹화|방청|공개\s*방송|사전\s*녹화|사녹|오프라인)/i.test(text)
+  }
+  return true
+}
+
 function normalizeScheduleType(type) {
   const value = String(type || '').trim()
   if (value === '지역축제/행사' || value === '페스티벌') return '축제/행사'
@@ -8678,9 +8693,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           </section>
         ) : page === 'archive' ? (() => {
           const todayIso = getLocalTodayIso()
-          const nonRecurring = schedules.filter(
-            (s) => s.recurrence_type !== 'yearly' && !NON_PERFORMANCE_TYPES.includes(s.schedule_type)
-          )
+          const nonRecurring = schedules.filter((s) => isAttendanceEligibleSchedule(s))
           const yearSet = new Set([String(new Date().getFullYear())])
           nonRecurring.forEach((s) => {
             if (s.event_date) yearSet.add(s.event_date.slice(0, 4))
@@ -9033,7 +9046,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                 {schedule.place && <span>· {schedule.place}</span>}
                                 <span>· {songs.length}곡</span>
                               </div>
-                              {attendanceStatuses[schedule.id] === '참석' && (
+                              {isAttendanceEligibleSchedule(schedule) && attendanceStatuses[schedule.id] === '참석' && (
                                 <span className="archive-attended-badge">✓ 내가 본 공연</span>
                               )}
                             </div>
@@ -9554,7 +9567,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                           '--event-bg': `color-mix(in srgb, ${TYPE_COLORS[schedule.schedule_type] || '#999'} 24%, #202020)`,
                                         }}
                                       >
-                                        {!schedule.isRecurringVirtual && !schedule.isRecurringInstance && attendanceStatuses[schedule.id] && (
+                                        {isAttendanceEligibleSchedule(schedule) && attendanceStatuses[schedule.id] && (
                                           <span
                                             className={'attendance-icon attendance-' + attendanceStatuses[schedule.id]}
                                             aria-label={'참석 여부: ' + attendanceStatuses[schedule.id]}
@@ -10241,28 +10254,34 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         <section className="personal-notes-section" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-color, #303030)' }}>
                           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
                             <strong style={{ fontSize: 15 }}>내 기록</strong>
-                            <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>참석 여부와 메모는 나만 볼 수 있어요.</span>
+                            <span style={{ fontSize: 11, color: 'var(--muted-text, #929292)' }}>
+                              {isAttendanceEligibleSchedule(selectedSchedule)
+                                ? '참석 여부와 메모는 나만 볼 수 있어요.'
+                                : '메모는 나만 볼 수 있어요.'}
+                            </span>
                           </div>
 
                           {session?.user ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                              <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                {['참석', '미정', '불참'].map((status) => (
-                                  <button
-                                    type="button"
-                                    key={status}
-                                    className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
-                                    onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
-                                  >
-                                    {getAttendanceIcon(status)} {status}
-                                  </button>
-                                ))}
-                                {attendanceStatuses[selectedSchedule.id] && (
-                                  <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
-                                    선택 해제
-                                  </button>
-                                )}
-                              </div>
+                              {isAttendanceEligibleSchedule(selectedSchedule) && (
+                                <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                  {['참석', '미정', '불참'].map((status) => (
+                                    <button
+                                      type="button"
+                                      key={status}
+                                      className={attendanceStatuses[selectedSchedule.id] === status ? 'attendance-button active' : 'attendance-button'}
+                                      onClick={() => handleAttendanceChange(selectedSchedule.id, status)}
+                                    >
+                                      {getAttendanceIcon(status)} {status}
+                                    </button>
+                                  ))}
+                                  {attendanceStatuses[selectedSchedule.id] && (
+                                    <button type="button" className="attendance-reset-button" onClick={() => handleAttendanceChange(selectedSchedule.id, null)}>
+                                      선택 해제
+                                    </button>
+                                  )}
+                                </div>
+                              )}
 
                               <div className="memo-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
                                 <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--muted-text, #929292)', flexShrink: 0 }}>메모</span>
