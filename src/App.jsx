@@ -139,7 +139,8 @@ function cleanEventInfoContent(rawContent) {
     .replace(/::+/g, ':')
     .replace(/([가-힣a-zA-Z0-9)])\.([가-힣])/g, '$1. $2')
     .replace(/(성인\s*\([^)]+\))(\d)/g, '$1: $2')
-    .replace(/(?<=[원\d)])\s+(?=(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩)(?:\s*\([^)]+\))?\s*(?:[:：]|\d[\d,]*\s*원)|무료입장\s*대상자)/g, '\n')
+    .replace(/(?<=[원\d).!?])\s+(?=(?:성인|초등학생|중고등학생|청소년|어린이|일반|VIP|R석|S석|A석|지정석|스탠딩)(?:\s*\([^)]+\))?\s*(?:[:：]|\d[\d,]*\s*원)|무료입장\s*대상자)/g, '\n')
+    .replace(/\s+(?=(?:무료\s*주차장|임시\s*주차장|임시주차장|유료\s*주차장|문산역\s*배차|운정중앙역\s*배차|도보\s*이동\s*가능\s*역|셔틀\s*탑승\s*가능\s*역)(?:\s|\(|$))/g, '\n')
     .replace(/\s*(?:10k|5k|half|full)\s*(?:제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?)?/gi, '')
     .replace(/\s*제한\s*시간\s*[:：]?\s*\d+\s*시간(?:\s*\d+\s*분)?/gi, '')
     .replace(/[ \t]+\n/g, '\n')
@@ -369,7 +370,7 @@ function getEventInfoTabGroup(item) {
   }
   if (
     cat === '취소/변경' &&
-    /(예매\s*취소|티켓.*환불|환불\s*수수료|취소\s*수수료|부분\s*취소|취소.*환불|환불\s*규정|환불\s*안내)/.test(combined) &&
+    /(예매\s*취소|예매\s*완료|기존\s*티켓\s*취소|티켓\s*취소|날짜\s*변경|티켓.*환불|환불\s*수수료|취소\s*수수료|부분\s*취소|취소.*환불|환불\s*규정|환불\s*안내)/.test(combined) &&
     !/(우천|기상\s*악화|행사\s*취소|공연\s*취소|일정\s*변경)/.test(title)
   ) {
     return 'booking'
@@ -398,8 +399,11 @@ function getTopicMergeSpec(item) {
     if (/(티켓\s*양도|대리\s*수령)/.test(title)) {
       return { key: 'booking:양도', category: '예매', title: '티켓 양도·대리 수령 제한' }
     }
-    if (/(예매\s*취소|환불)/.test(title)) {
+    if (/(예매\s*취소|환불|날짜\s*변경|기존\s*티켓\s*취소)/.test(title) || /(예매\s*취소|날짜\s*변경|기존\s*티켓\s*취소)/.test(String(item?.content || ''))) {
       return { key: 'booking:환불', category: '예매', title: '예매 취소·환불 기준' }
+    }
+    if (/(예매\s*방법|본인\s*인증)/.test(title)) {
+      return { key: 'booking:예매방법', category: '예매', title: '예매 방법·본인 인증 안내' }
     }
   }
 
@@ -541,8 +545,8 @@ function splitReadableInfoBlocks(text) {
     for (const chunk of preSplit) {
       if (chunk.length > 75) {
         const sentences = chunk
-          .replace(/(?<=[.!?。])\s+(?=단,\s)/g, '\n')
-          .split(/(?<=[.!?。])\s+|\n/)
+          .replace(/(?<=[^0-9][.!?。])\s+(?=단,\s)/g, '\n')
+          .split(/(?<=[^0-9][.!?。])\s+|\n/)
           .map((s) => s.trim())
           .filter(Boolean)
         if (sentences.length >= 2) {
