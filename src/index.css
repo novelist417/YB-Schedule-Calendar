@@ -43,7 +43,7 @@ button {
   border-bottom: 1px solid #eeeeef;
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 200;
   backdrop-filter: blur(12px);
 }
 
