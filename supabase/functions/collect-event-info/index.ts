@@ -37,10 +37,19 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-collector-secret",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+    },
   });
 }
 
@@ -1727,12 +1736,46 @@ function isNearDuplicate(candidate: Candidate, existing: Array<{category: string
 }
 
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
   if (req.method !== "POST") return json({ error: "POST 요청만 허용됩니다." }, 405);
 
-  if (!COLLECT_EVENT_INFO_SECRET ||
-      req.headers.get("x-collector-secret") !== COLLECT_EVENT_INFO_SECRET) {
+  let authorized = Boolean(
+    COLLECT_EVENT_INFO_SECRET &&
+      req.headers.get("x-collector-secret") === COLLECT_EVENT_INFO_SECRET,
+  );
+  if (!authorized) {
+    const authHeader = req.headers.get("authorization") ?? "";
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (token) {
+      const { data: userData } = await supabase.auth.getUser(token);
+      const userId = userData?.user?.id;
+      if (userId) {
+        const { data: profileData } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", userId)
+          .maybeSingle();
+        if (profileData?.role === "admin") {
+          authorized = true;
+        }
+      }
+    }
+  }
+  if (!authorized) {
     return json({ error: "인증에 실패했습니다." }, 401);
   }
+
+  let requestBody: Record<string, unknown> = {};
+  try {
+    requestBody = await req.json();
+  } catch {
+    requestBody = {};
+  }
+  const targetScheduleId = typeof requestBody?.schedule_id === "string"
+    ? requestBody.schedule_id.trim()
+    : "";
 
   const startedAt = new Date().toISOString();
   const { data: run, error: runInsertError } = await supabase
@@ -1812,10 +1855,14 @@ Deno.serve(async (req: Request) => {
   // No event_info_items inserts or source last_checked_at updates can occur.
 
   try {
-    const { data: sources, error: sourceError } = await supabase
+    let sourceQuery = supabase
       .from("event_info_sources")
       .select("id,schedule_id,source_name,source_url,source_type,is_active")
       .eq("is_active", true);
+    if (targetScheduleId) {
+      sourceQuery = sourceQuery.eq("schedule_id", targetScheduleId);
+    }
+    const { data: sources, error: sourceError } = await sourceQuery;
 
     if (sourceError) throw sourceError;
 
