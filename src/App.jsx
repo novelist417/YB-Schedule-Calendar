@@ -8948,7 +8948,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       <div className="recap-stat-card">
                         <span className="recap-stat-label">참석한 YB 일정</span>
                         <strong className="recap-stat-value">{attendedPast.length}회</strong>
-                        <span className="recap-stat-sub">앞으로 갈 예정 {attendedUpcoming.length}건</span>
                       </div>
                       <div className="recap-stat-card">
                         <span className="recap-stat-label">가장 많이 본 유형</span>
