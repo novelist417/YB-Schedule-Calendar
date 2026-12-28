@@ -1190,6 +1190,13 @@ function App() {
   const [autoImportSaving, setAutoImportSaving] = useState(false)
   const [autoImportError, setAutoImportError] = useState('')
   const [collectingEventInfo, setCollectingEventInfo] = useState(false)
+  const [dismissedNextScheduleId, setDismissedNextScheduleId] = useState(() => {
+    try {
+      return localStorage.getItem('yb_dismissed_next_schedule_id') || ''
+    } catch {
+      return ''
+    }
+  })
   const autoImportFileRef = useRef(null)
   const [showAddScheduleMenu, setShowAddScheduleMenu] = useState(false)
 
@@ -1794,9 +1801,18 @@ function App() {
       })
 
       if (error) {
+        let detailMsg = error.message
+        try {
+          if (error.context && typeof error.context.json === 'function') {
+            const errJson = await error.context.json()
+            if (errJson?.error || errJson?.message || errJson?.detail) {
+              detailMsg = `${errJson.error || errJson.message}${errJson.detail ? ` (${errJson.detail})` : ''}`
+            }
+          }
+        } catch {}
         if (!silent) {
-          setEventReviewMessage(`정보 수집 실패: ${error.message}`)
-          alert(`정보 수집에 실패했습니다.\n${error.message}\n\n(Supabase Edge Function 'collect-event-info' 배포 여부를 확인해 주세요.)`)
+          setEventReviewMessage(`정보 수집 실패: ${detailMsg}`)
+          alert(`정보 수집에 실패했습니다.\n${detailMsg}`)
         }
         return { ok: false, error }
       }
@@ -5597,7 +5613,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           height: 7px;
           flex: 0 0 7px;
           border-radius: 50%;
-          background: #222;
+          background: #ff4d67;
+          box-shadow: 0 0 8px rgba(255, 77, 103, 0.65);
           vertical-align: middle;
         }
 
@@ -7930,36 +7947,68 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         /* =========================================================
            캘린더 상단 다음 일정 배너 & 유형 범례
            ========================================================= */
-        .next-schedule-banner {
+        .next-schedule-banner-wrap {
+          display: flex;
+          align-items: center;
+          gap: 8px;
           width: 100%;
-          margin-bottom: 12px;
-          padding: 12px 14px;
-          border: 1px solid #442127;
-          border-radius: 13px;
-          background: linear-gradient(135deg, rgba(123, 32, 45, 0.2) 0%, #131313 70%);
+          margin-bottom: 10px;
+          padding: 7px 10px 7px 12px;
+          border: 1px solid #3d1f25;
+          border-radius: 10px;
+          background: linear-gradient(135deg, rgba(123, 32, 45, 0.16) 0%, #121212 72%);
+          box-sizing: border-box;
+          transition: border-color 0.15s ease;
+        }
+
+        .next-schedule-banner-wrap:hover {
+          border-color: #7b202d;
+        }
+
+        .next-schedule-banner {
+          flex: 1 1 auto;
+          min-width: 0;
+          padding: 0;
+          border: 0;
+          background: transparent;
           color: #fff;
           font-family: inherit;
           text-align: left;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 12px;
+          gap: 10px;
           cursor: pointer;
-          box-sizing: border-box;
-          transition: border-color 0.15s ease, transform 0.15s ease;
-        }
-
-        .next-schedule-banner:hover {
-          border-color: #7b202d;
-          transform: translateY(-1px);
         }
 
         .next-schedule-main {
           min-width: 0;
           flex: 1 1 auto;
           display: flex;
-          flex-direction: column;
-          gap: 4px;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px 8px;
+        }
+
+        .next-schedule-dismiss {
+          flex: 0 0 auto;
+          width: 24px;
+          height: 24px;
+          border: 1px solid #2e2e2e;
+          border-radius: 7px;
+          background: #1a1a1a;
+          color: #888;
+          font-size: 14px;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .next-schedule-dismiss:hover {
+          border-color: #4a4a4a;
+          color: #fff;
         }
 
         .next-schedule-top {
@@ -9585,19 +9634,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
               const nextSchedule = calendarSchedules
                 .filter((s) => s.schedule_type !== '기념일' && (s.end_date || s.event_date || '') >= todayIso)
                 .sort((a, b) => (a.event_date || '').localeCompare(b.event_date || '') || (a.event_time || '99:99').localeCompare(b.event_time || '99:99'))[0]
-              if (!nextSchedule) return null
+              if (!nextSchedule || dismissedNextScheduleId === nextSchedule.id) return null
               const targetDate = new Date(`${nextSchedule.event_date}T00:00:00`)
               const baseDate = new Date(`${todayIso}T00:00:00`)
               const diffDays = Math.round((targetDate - baseDate) / 86400000)
               const ddayLabel = diffDays <= 0 ? 'D-DAY' : `D-${diffDays}`
               return (
-                <button
-                  type="button"
-                  className="next-schedule-banner"
-                  onClick={() => handleEventClick(nextSchedule, nextSchedule.event_date)}
-                >
-                  <div className="next-schedule-main">
-                    <div className="next-schedule-top">
+                <div className="next-schedule-banner-wrap">
+                  <button
+                    type="button"
+                    className="next-schedule-banner"
+                    onClick={() => handleEventClick(nextSchedule, nextSchedule.event_date)}
+                  >
+                    <div className="next-schedule-main">
                       <span className="next-schedule-dday">{ddayLabel}</span>
                       <span
                         className="next-schedule-type"
@@ -9605,21 +9654,34 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       >
                         {nextSchedule.schedule_type}
                       </span>
-                      <span style={{ fontSize: 11, color: '#9c8b8e' }}>다가오는 다음 일정</span>
+                      <strong className="next-schedule-title" style={{ fontSize: 13.5 }}>{nextSchedule.title}</strong>
+                      <span className="next-schedule-meta" style={{ fontSize: 12 }}>
+                        {formatDateText(nextSchedule.event_date)}
+                        {nextSchedule.stage_time
+                          ? ` · YB 무대 ${nextSchedule.stage_time}`
+                          : nextSchedule.event_time
+                            ? ` · ${nextSchedule.event_time.slice(0, 5)}`
+                            : ''}
+                        {nextSchedule.place ? ` · ${nextSchedule.place}` : ''}
+                      </span>
                     </div>
-                    <strong className="next-schedule-title">{nextSchedule.title}</strong>
-                    <span className="next-schedule-meta">
-                      {formatDateText(nextSchedule.event_date)}
-                      {nextSchedule.stage_time
-                        ? ` · YB 무대 ${nextSchedule.stage_time}`
-                        : nextSchedule.event_time
-                          ? ` · ${nextSchedule.event_time.slice(0, 5)}`
-                          : ''}
-                      {nextSchedule.place ? ` · ${nextSchedule.place}` : ''}
-                    </span>
-                  </div>
-                  <span className="next-schedule-arrow" aria-hidden="true">›</span>
-                </button>
+                    <span className="next-schedule-arrow" aria-hidden="true">›</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="next-schedule-dismiss"
+                    aria-label="다가오는 일정 배너 닫기"
+                    title="이 일정 배너 숨기기"
+                    onClick={() => {
+                      setDismissedNextScheduleId(nextSchedule.id)
+                      try {
+                        localStorage.setItem('yb_dismissed_next_schedule_id', nextSchedule.id)
+                      } catch {}
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
               )
             })()}
 
