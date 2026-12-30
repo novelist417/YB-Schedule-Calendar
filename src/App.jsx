@@ -5218,11 +5218,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           opacity: 0.45 !important;
         }
 
-        .calendar-day .event-title-row.is-attendance-absent .event-title {
-          text-decoration: line-through !important;
-          text-decoration-color: rgba(255, 255, 255, 0.55) !important;
-        }
-
         .attendance-section {
           margin: 12px 0 16px;
           padding: 10px 11px;
