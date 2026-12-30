@@ -67,8 +67,8 @@ const AUTO_RELEASE_UPDATES = [
     title: '2026.12.30 업데이트',
     content: [
       '• 일정 상세 안내 UI 개선',
-      '• 달력 참석 여부 표시 UI 개선',
-      '• 일반 방송 일정 채널/방송사 표기 적용',
+      '• 달력 내 참석 여부 표시 UI 개선',
+      '• 방송 일정 내 채널/방송사 표기 개선',
     ].join('\n'),
     is_important: false,
     created_at: '2026-12-30T14:10:00.000Z',
