@@ -5145,11 +5145,16 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         .calendar-day .event-title {
-          padding: 2px 3px 2px 20px !important;
+          padding: 2px 6px !important;
           border-radius: 0 !important;
           background: transparent !important;
           border-left: 0 !important;
           box-sizing: border-box !important;
+          text-align: left !important;
+        }
+
+        .calendar-day .event-title-row:has(.attendance-icon) {
+          padding-right: 6px !important;
         }
 
         /* 달력 일정 위치/간격 */
