@@ -5198,40 +5198,29 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         .attendance-icon {
           flex: 0 0 auto !important;
           margin-left: 4px !important;
-          padding: 1px 5px !important;
-          border-radius: 4px !important;
-          font-size: 9.5px !important;
+          padding: 0 !important;
+          background: transparent !important;
+          border: 0 !important;
+          font-size: 11px !important;
           font-weight: 800 !important;
-          line-height: 1.25 !important;
-          letter-spacing: -0.2px !important;
+          line-height: 1 !important;
           pointer-events: none !important;
-          white-space: nowrap !important;
         }
 
         .attendance-icon.attendance-참석 {
-          background: rgba(52, 211, 153, 0.18) !important;
-          color: #6ee7b7 !important;
+          color: #34d399 !important;
         }
         .attendance-icon.attendance-미정 {
-          background: rgba(251, 191, 36, 0.18) !important;
-          color: #fcd34d !important;
-        }
-        .attendance-icon.attendance-불참 {
-          background: rgba(255, 255, 255, 0.08) !important;
-          color: #9ca3af !important;
+          color: #fbbf24 !important;
         }
 
         .calendar-day .event-title-row.is-attendance-absent {
-          opacity: 0.48 !important;
+          opacity: 0.45 !important;
         }
 
         .calendar-day .event-title-row.is-attendance-absent .event-title {
           text-decoration: line-through !important;
-          text-decoration-color: rgba(255, 255, 255, 0.5) !important;
-        }
-
-        .attendance-label-short {
-          display: none;
+          text-decoration-color: rgba(255, 255, 255, 0.55) !important;
         }
 
         .attendance-section {
@@ -5878,7 +5867,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           }
 
           .calendar-day .event-title-row:has(.attendance-icon) .event-title {
-            padding: 2px 14px 2px 3px !important;
+            padding: 2px 13px 2px 3px !important;
           }
 
           .calendar-day .attendance-icon {
@@ -5887,18 +5876,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             top: 50% !important;
             transform: translateY(-50%) !important;
             margin-left: 0 !important;
-            padding: 0 2px !important;
-            background: transparent !important;
             font-size: 9px !important;
-            line-height: 1 !important;
-          }
-
-          .attendance-label-full {
-            display: none !important;
-          }
-
-          .attendance-label-short {
-            display: inline !important;
           }
 
           .calendar-day .attendance-icon {
@@ -10234,16 +10212,17 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                         >
                                           {schedule.calendar_title || schedule.title}
                                         </span>
-                                        {isAttendanceEligibleSchedule(schedule) && attendanceStatuses[schedule.id] && (
-                                          <span
-                                            className={'attendance-icon attendance-' + attendanceStatuses[schedule.id]}
-                                            aria-label={'참석 여부: ' + attendanceStatuses[schedule.id]}
-                                            title={'참석 여부: ' + attendanceStatuses[schedule.id]}
-                                          >
-                                            <span className="attendance-label-full">{attendanceStatuses[schedule.id]}</span>
-                                            <span className="attendance-label-short">{getAttendanceIcon(attendanceStatuses[schedule.id])}</span>
-                                          </span>
-                                        )}
+                                        {isAttendanceEligibleSchedule(schedule) &&
+                                          attendanceStatuses[schedule.id] &&
+                                          attendanceStatuses[schedule.id] !== '불참' && (
+                                            <span
+                                              className={'attendance-icon attendance-' + attendanceStatuses[schedule.id]}
+                                              aria-label={'참석 여부: ' + attendanceStatuses[schedule.id]}
+                                              title={'참석 여부: ' + attendanceStatuses[schedule.id]}
+                                            >
+                                              {getAttendanceIcon(attendanceStatuses[schedule.id])}
+                                            </span>
+                                          )}
                                       </div>
                                     </div>
                                   )
