@@ -63,17 +63,17 @@ function isBroadcastChannelSchedule(schedule) {
 
 const AUTO_RELEASE_UPDATES = [
   {
-    id: 'auto-release-2026-12-30',
-    title: '[업데이트] 상세 안내·셋리스트·방송 표기·리캡 기능 개선',
+    datePrefix: '2026.12.30',
+    title: '2026.12.30 기능 및 화면 개선',
     content: [
       '• 일정 상세 안내 탭이 기본적으로 접힌 상태로 열리며, 필요할 때 펼쳐서 보실 수 있도록 정리했습니다.',
-      '• 달력의 참석 여부 도트를 한눈에 구분되는 미니멀 컬러 도트로 개선했습니다.',
+      '• 달력의 참석 여부 표시를 도트 대신 직관적인 상태 배지(참석/미정/불참 및 불참 취소선)로 개선했습니다.',
       '• 일반 방송 일정은 상세 정보에서 ‘장소’ 대신 ‘채널 / 방송사’로 표기됩니다.',
       '• 아카이브 리캡에 ‘참석한 YB 일정’과 ‘YB 완전체 / 멤버별 만남 횟수’가 추가되었습니다.',
-      '• 관리자 기능: 공식 링크 자동 수집, 인스타/공지 텍스트·이미지 안내 추가, 일정 상세에서 바로 셋리스트 등록 기능이 추가되었습니다.',
+      '• 관리자 기능: 공식 링크 자동 수집, 공지 텍스트·이미지 안내 추가, 일정 상세에서 바로 셋리스트 등록 기능이 추가되었습니다.',
     ].join('\n'),
     is_important: false,
-    created_at: '2026-12-30T14:00:00.000Z',
+    created_at: '2026-12-30T14:10:00.000Z',
   },
 ]
 
@@ -4007,31 +4007,51 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     }
 
     let rows = data || []
-    const existingTitles = new Set(rows.map((row) => String(row.title || '').trim()))
-    const missingAutoUpdates = AUTO_RELEASE_UPDATES.filter(
-      (item) => !existingTitles.has(String(item.title || '').trim())
-    )
+    const legacyTitle = '[업데이트] 상세 안내·셋리스트·방송 표기·리캡 기능 개선'
+    const findSameDayOrLegacy = (item) =>
+      rows.find((row) => {
+        const t = String(row.title || '').trim()
+        return t === item.title || t.startsWith(item.datePrefix) || t === legacyTitle
+      })
 
-    if (missingAutoUpdates.length > 0 && isAdmin) {
-      const payloads = missingAutoUpdates.map((item) => ({
-        title: item.title,
-        content: item.content,
-        is_important: Boolean(item.is_important),
-      }))
-      const { data: insertedUpdates, error: autoInsertErr } = await supabase
-        .from('updates')
-        .insert(payloads)
-        .select('*')
-      if (!autoInsertErr && Array.isArray(insertedUpdates) && insertedUpdates.length) {
-        rows = [...insertedUpdates, ...rows].sort((a, b) =>
-          String(b.created_at || '').localeCompare(String(a.created_at || ''))
-        )
+    if (isAdmin) {
+      for (const item of AUTO_RELEASE_UPDATES) {
+        const matched = findSameDayOrLegacy(item)
+        if (!matched) {
+          const { data: insertedRow, error: autoInsertErr } = await supabase
+            .from('updates')
+            .insert({
+              title: item.title,
+              content: item.content,
+              is_important: Boolean(item.is_important),
+            })
+            .select('*')
+            .maybeSingle()
+          if (!autoInsertErr && insertedRow) {
+            rows = [insertedRow, ...rows]
+          }
+        } else if (
+          matched.title === legacyTitle ||
+          String(matched.content || '').trim() !== String(item.content || '').trim()
+        ) {
+          const { data: updatedRow, error: autoUpdateErr } = await supabase
+            .from('updates')
+            .update({
+              title: item.title,
+              content: item.content,
+            })
+            .eq('id', matched.id)
+            .select('*')
+            .maybeSingle()
+          if (!autoUpdateErr && updatedRow) {
+            rows = rows.map((r) => (r.id === updatedRow.id ? updatedRow : r))
+          }
+        }
       }
     }
 
-    const finalTitles = new Set(rows.map((row) => String(row.title || '').trim()))
-    const fallbackAuto = AUTO_RELEASE_UPDATES.filter(
-      (item) => !finalTitles.has(String(item.title || '').trim())
+    const fallbackAuto = AUTO_RELEASE_UPDATES.filter((item) => !findSameDayOrLegacy(item)).map(
+      (item, idx) => ({ ...item, id: `auto-release-${item.datePrefix}-${idx}` })
     )
     const mergedUpdates = [...fallbackAuto, ...rows].sort((a, b) =>
       String(b.created_at || '').localeCompare(String(a.created_at || ''))
