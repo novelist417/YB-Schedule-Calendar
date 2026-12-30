@@ -2483,7 +2483,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
   function getAttendanceIcon(status) {
     if (status === '참석') return '✓'
-    if (status === '미정') return '?'
     if (status === '불참') return '×'
     return ''
   }
@@ -10208,14 +10207,13 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                           {schedule.calendar_title || schedule.title}
                                         </span>
                                         {isAttendanceEligibleSchedule(schedule) &&
-                                          attendanceStatuses[schedule.id] &&
-                                          attendanceStatuses[schedule.id] !== '불참' && (
+                                          attendanceStatuses[schedule.id] === '참석' && (
                                             <span
-                                              className={'attendance-icon attendance-' + attendanceStatuses[schedule.id]}
-                                              aria-label={'참석 여부: ' + attendanceStatuses[schedule.id]}
-                                              title={'참석 여부: ' + attendanceStatuses[schedule.id]}
+                                              className="attendance-icon attendance-참석"
+                                              aria-label="참석 여부: 참석"
+                                              title="참석 여부: 참석"
                                             >
-                                              {getAttendanceIcon(attendanceStatuses[schedule.id])}
+                                              {getAttendanceIcon('참석')}
                                             </span>
                                           )}
                                       </div>
@@ -10902,7 +10900,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                               {isAttendanceEligibleSchedule(selectedSchedule) && (
                                 <div className="attendance-buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                  {['참석', '미정', '불참'].map((status) => (
+                                  {['참석', '불참'].map((status) => (
                                     <button
                                       type="button"
                                       key={status}
