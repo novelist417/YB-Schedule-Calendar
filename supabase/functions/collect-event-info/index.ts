@@ -1814,6 +1814,145 @@ Deno.serve(async (req: Request) => {
   } catch {
     requestBody = {};
   }
+
+  // Mode 1: Direct insert of manually extracted / verified event info items
+  if (requestBody?.mode === "manual_insert") {
+    const scheduleId = typeof requestBody?.schedule_id === "string" ? requestBody.schedule_id.trim() : "";
+    const rawItems = Array.isArray(requestBody?.items) ? requestBody.items : [];
+    const sourceUrl = typeof requestBody?.source_url === "string" && requestBody.source_url.trim()
+      ? requestBody.source_url.trim()
+      : null;
+
+    if (!scheduleId || !rawItems.length) {
+      return json({ error: "일정 ID와 등록할 항목이 필요합니다." }, 400);
+    }
+
+    const rowsToInsert = rawItems
+      .map((entry: Record<string, unknown>) => ({
+        schedule_id: scheduleId,
+        source_id: null,
+        category: CATEGORIES.includes(String(entry?.category) as Category) ? String(entry.category) : "기타",
+        title: String(entry?.title ?? "").trim().slice(0, 100),
+        content: String(entry?.content ?? "").trim().slice(0, 4000),
+        source_url: typeof entry?.source_url === "string" && entry.source_url.trim()
+          ? entry.source_url.trim()
+          : sourceUrl,
+        review_status: "approved",
+      }))
+      .filter((row) => row.title && row.content);
+
+    if (!rowsToInsert.length) {
+      return json({ error: "유효한 제목과 내용이 있는 항목이 없습니다." }, 400);
+    }
+
+    const { error: manualInsertErr } = await supabase.from("event_info_items").insert(rowsToInsert);
+    if (manualInsertErr) {
+      return json({ error: `안내 등록 실패: ${manualInsertErr.message}` }, 500);
+    }
+    return json({ ok: true, inserted_count: rowsToInsert.length });
+  }
+
+  // Mode 2: Extract structured event info items from uploaded notice / Instagram card images
+  if (requestBody?.mode === "extract_images") {
+    const images = Array.isArray(requestBody?.images)
+      ? requestBody.images.filter((u): u is string => typeof u === "string" && u.startsWith("data:image/")).slice(0, 6)
+      : [];
+    if (!images.length) {
+      return json({ error: "분석할 공지 이미지를 선택해 주세요." }, 400);
+    }
+
+    const openAiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
+    const geminiKey = Deno.env.get("GEMINI_API_KEY") ?? "";
+    if (!openAiKey && !geminiKey) {
+      return json({
+        error: "이미지 자동 분석을 사용하려면 Supabase Edge Functions Secrets에 OPENAI_API_KEY 또는 GEMINI_API_KEY를 설정해야 합니다. (텍스트 붙여넣기 탭은 별도 키 없이 바로 사용 가능합니다.)",
+      }, 400);
+    }
+
+    const prompt = [
+      "다음은 공연/행사 공지 이미지(인스타그램 카드뉴스 등)입니다.",
+      "이미지에 적힌 실용적인 관람 안내 정보만 추출해 JSON 배열로 반환하세요.",
+      `허용 카테고리: ${CATEGORIES.join(", ")}`,
+      "규칙:",
+      "- 각 항목은 {\"category\": \"예매|주차|교통|셔틀|입장|취소/변경|기타\", \"title\": \"짧은 제목\", \"content\": \"핵심 내용\"} 형식",
+      "- 질문형 제목 금지, 홍보성 문구 제외, 이미지에 없는 내용 추측 금지",
+      "- 비슷한 내용(예: 예매처/가격, 셔틀 노선/시간, 주차 위치/요금)은 주제별로 묶어 정리",
+      "- JSON 배열만 출력",
+    ].join("\n");
+
+    let rawJsonText = "";
+    if (openAiKey) {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openAiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          temperature: 0.1,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                ...images.map((url) => ({ type: "image_url", image_url: { url } })),
+              ],
+            },
+          ],
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return json({ error: `이미지 분석 API 오류 (${res.status})`, detail: errText.slice(0, 300) }, 502);
+      }
+      const data = await res.json();
+      rawJsonText = String(data?.choices?.[0]?.message?.content ?? "");
+    } else {
+      const parts = [
+        { text: prompt },
+        ...images.map((dataUrl) => {
+          const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+          return match
+            ? { inline_data: { mime_type: match[1], data: match[2] } }
+            : null;
+        }).filter(Boolean),
+      ];
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts }] }),
+        },
+      );
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return json({ error: `Gemini 이미지 분석 오류 (${res.status})`, detail: errText.slice(0, 300) }, 502);
+      }
+      const data = await res.json();
+      rawJsonText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
+    }
+
+    const matchArr = rawJsonText.match(/\[[\s\S]*\]/);
+    if (!matchArr) {
+      return json({ error: "이미지에서 안내 항목을 추출하지 못했습니다." }, 422);
+    }
+    try {
+      const parsed = JSON.parse(matchArr[0]);
+      const items = (Array.isArray(parsed) ? parsed : [])
+        .map((row: Record<string, unknown>) => ({
+          category: CATEGORIES.includes(String(row?.category) as Category) ? String(row.category) : "기타",
+          title: String(row?.title ?? "").trim(),
+          content: String(row?.content ?? "").trim(),
+        }))
+        .filter((row) => row.title && row.content);
+      return json({ ok: true, items });
+    } catch {
+      return json({ error: "이미지 분석 결과를 해석하지 못했습니다." }, 422);
+    }
+  }
+
   const targetScheduleId = typeof requestBody?.schedule_id === "string"
     ? requestBody.schedule_id.trim()
     : "";

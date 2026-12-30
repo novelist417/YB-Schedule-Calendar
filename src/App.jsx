@@ -52,6 +52,31 @@ function normalizeScheduleType(type) {
   return value || '축제/행사'
 }
 
+function isBroadcastChannelSchedule(schedule) {
+  if (!schedule) return false
+  if (normalizeScheduleType(schedule.schedule_type) !== '방송/녹화') return false
+  const text = [schedule.title, schedule.calendar_title, schedule.place, schedule.details]
+    .filter(Boolean)
+    .join(' ')
+  return !/(?:녹화|방청|공개\s*방송|사전\s*녹화|사녹|오프라인)/i.test(text)
+}
+
+const AUTO_RELEASE_UPDATES = [
+  {
+    id: 'auto-release-2026-12-30',
+    title: '[업데이트] 상세 안내·셋리스트·방송 표기·리캡 기능 개선',
+    content: [
+      '• 일정 상세 안내 탭이 기본적으로 접힌 상태로 열리며, 필요할 때 펼쳐서 보실 수 있도록 정리했습니다.',
+      '• 달력의 참석 여부 도트를 한눈에 구분되는 미니멀 컬러 도트로 개선했습니다.',
+      '• 일반 방송 일정은 상세 정보에서 ‘장소’ 대신 ‘채널 / 방송사’로 표기됩니다.',
+      '• 아카이브 리캡에 ‘참석한 YB 일정’과 ‘YB 완전체 / 멤버별 만남 횟수’가 추가되었습니다.',
+      '• 관리자 기능: 공식 링크 자동 수집, 인스타/공지 텍스트·이미지 안내 추가, 일정 상세에서 바로 셋리스트 등록 기능이 추가되었습니다.',
+    ].join('\n'),
+    is_important: false,
+    created_at: '2026-12-30T14:00:00.000Z',
+  },
+]
+
 const YB_MEMBERS = ['윤도현', '박태희', '김진원', '허준']
 
 const EMPTY_FORM = {
@@ -766,6 +791,71 @@ function buildStructuredInfoBlocks(text) {
   return structured
 }
 
+function classifyManualInfoCategory(text) {
+  const value = String(text || '')
+  if (/(티켓.{0,12}(환불|취소)|예매.{0,12}(환불|취소)|환불\s*수수료|취소\s*수수료|부분\s*취소|환불\s*규정|환불\s*안내)/i.test(value)) {
+    return '예매'
+  }
+  if (/(우천\s*취소|기상\s*악화.*(취소|연기)|공연\s*취소|행사\s*취소|일정\s*변경)/i.test(value)) {
+    return '취소/변경'
+  }
+  if (/(셔틀|순환버스)/i.test(value)) return '셔틀'
+  if (/(주차장|주차\s*요금|주차비|무료\s*주차|유료\s*주차|주차\s*안내)/i.test(value)) return '주차'
+  if (/(대중교통|지하철|시내버스|버스\s*정류장|오시는\s*길|교통편|도보\s*\d+분)/i.test(value)) return '교통'
+  if (/(예매처|예매\s*링크|티켓\s*링크|예매\s*오픈|티켓\s*가격|권종|얼리버드|지정석|스탠딩|1인당|매수\s*제한|티켓\s*양도|대리\s*수령|\d[\d,]*\s*원)/i.test(value)) {
+    return '예매'
+  }
+  if (/(입장|티켓부스|손목밴드|팔찌|반입|보안검색|신분증|본인\s*확인|재입장|관람\s*연령|촬영|물품\s*보관)/i.test(value)) {
+    return '입장'
+  }
+  return '기타'
+}
+
+function extractManualEventInfoFromText(rawText) {
+  const text = String(rawText || '').replace(/\r\n/g, '\n').trim()
+  if (!text) return []
+
+  // Split by blank lines or clear section markers (e.g. [예매 안내], ■ 주차 안내, 1. 입장 안내)
+  const rawChunks = text
+    .split(/\n{2,}|(?=\n\s*(?:\[[^\]]{2,30}\]|[■◆●▶📌📍🚌🅿️🎟️🎫⚠️❗]))/)
+    .map((chunk) => chunk.trim())
+    .filter((chunk) => chunk.length >= 10)
+
+  const buckets = new Map()
+  const chunks = rawChunks.length ? rawChunks : [text]
+
+  for (const chunk of chunks) {
+    const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (!lines.length) continue
+    let heading = ''
+    let body = chunk
+    const first = lines[0].replace(/^[\[【(]+|[\]】)]+$/g, '').replace(/^[■◆●▶📌📍🚌🅿️🎟️🎫⚠️❗\-\s]+/, '').trim()
+    if (lines.length >= 2 && first.length <= 36 && !/[.!?。다요]$/.test(first)) {
+      heading = first
+      body = lines.slice(1).join('\n').trim()
+    }
+    const cleanedBody = cleanEventInfoContent(body || chunk)
+    if (!cleanedBody || cleanedBody.length < 6) continue
+    const category = classifyManualInfoCategory(`${heading} ${cleanedBody}`)
+    const derivedTitle = cleanEventInfoTitle(heading || cleanedBody.split('\n')[0], cleanedBody, category)
+    const spec = getTopicMergeSpec({ category, displayTitle: derivedTitle, title: derivedTitle, content: cleanedBody })
+    const existing = buckets.get(spec.key)
+    if (existing) {
+      existing.content = mergeEventInfoContents([existing.content, cleanedBody])
+    } else {
+      buckets.set(spec.key, {
+        id: `manual-${buckets.size + 1}`,
+        checked: true,
+        category: spec.category,
+        title: spec.title || derivedTitle || `${category} 안내`,
+        content: cleanedBody,
+      })
+    }
+  }
+
+  return [...buckets.values()]
+}
+
 function renderTextWithTimeAndLinks(text) {
   const str = String(text || '')
   const parts = str.split(/(https?:\/\/[^\s)<>]+|\b\d{1,2}:\d{2}(?:\s*[~–—-]\s*\d{1,2}:\d{2})?)/gi)
@@ -1190,6 +1280,16 @@ function App() {
   const [autoImportSaving, setAutoImportSaving] = useState(false)
   const [autoImportError, setAutoImportError] = useState('')
   const [collectingEventInfo, setCollectingEventInfo] = useState(false)
+  const [showManualInfoModal, setShowManualInfoModal] = useState(false)
+  const [manualInfoMode, setManualInfoMode] = useState('text')
+  const [manualInfoText, setManualInfoText] = useState('')
+  const [manualInfoImages, setManualInfoImages] = useState([])
+  const [manualInfoSourceUrl, setManualInfoSourceUrl] = useState('')
+  const [manualInfoCandidates, setManualInfoCandidates] = useState([])
+  const [manualInfoLoading, setManualInfoLoading] = useState(false)
+  const [manualInfoSaving, setManualInfoSaving] = useState(false)
+  const [manualInfoError, setManualInfoError] = useState('')
+  const manualInfoFileRef = useRef(null)
   const [dismissedNextScheduleId, setDismissedNextScheduleId] = useState(() => {
     try {
       return localStorage.getItem('yb_dismissed_next_schedule_id') || ''
@@ -1470,15 +1570,9 @@ function App() {
       )
     })
 
-    const isItemExpanded = (itemId) => {
-      if (!useAccordion) {
-        return expandedInfoIds[itemId] ?? true
-      }
-      return Boolean(expandedInfoIds[itemId])
-    }
+    const isItemExpanded = (itemId) => Boolean(expandedInfoIds[itemId])
 
     const allFilteredExpanded =
-      useAccordion &&
       filteredItems.length > 0 &&
       filteredItems.every((item) => Boolean(expandedInfoIds[item.id]))
 
@@ -1496,7 +1590,7 @@ function App() {
     const toggleSingleItem = (itemId) => {
       setExpandedInfoIds((prev) => ({
         ...prev,
-        [itemId]: !(useAccordion ? Boolean(prev[itemId]) : (prev[itemId] ?? true)),
+        [itemId]: !Boolean(prev[itemId]),
       }))
     }
 
@@ -1564,7 +1658,7 @@ function App() {
           </div>
         )}
 
-        {useAccordion && (
+        {filteredItems.length >= 2 && (
           <div className="event-info-toolbar">
             <span className="event-info-count">
               {isFiltered
@@ -1859,6 +1953,153 @@ function App() {
       if (!silent) {
         setCollectingEventInfo(false)
       }
+    }
+  }
+
+  function openManualInfoModal(schedule) {
+    if (!isAdmin || !schedule?.id) return
+    setShowManualInfoModal(true)
+    setManualInfoMode('text')
+    setManualInfoText('')
+    setManualInfoImages([])
+    setManualInfoSourceUrl(schedule.related_link || '')
+    setManualInfoCandidates([])
+    setManualInfoError('')
+  }
+
+  function closeManualInfoModal() {
+    setShowManualInfoModal(false)
+    setManualInfoError('')
+  }
+
+  async function handleManualInfoImageChange(event) {
+    const files = Array.from(event.target.files || []).slice(0, 6)
+    event.target.value = ''
+    if (!files.length) return
+    try {
+      const readAll = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve({ name: file.name, dataUrl: String(reader.result || '') })
+              reader.onerror = () => reject(new Error(`${file.name} 파일을 읽지 못했습니다.`))
+              reader.readAsDataURL(file)
+            })
+        )
+      )
+      setManualInfoImages(readAll.filter((entry) => entry.dataUrl))
+      setManualInfoError('')
+    } catch (err) {
+      setManualInfoError(err?.message || '이미지를 읽지 못했습니다.')
+    }
+  }
+
+  async function handleExtractManualInfo() {
+    setManualInfoError('')
+    if (manualInfoMode === 'text') {
+      const extracted = extractManualEventInfoFromText(manualInfoText)
+      if (!extracted.length) {
+        setManualInfoError('추출할 수 있는 안내 내용을 찾지 못했습니다. 공지 본문을 붙여넣어 주세요.')
+        return
+      }
+      setManualInfoCandidates(extracted)
+      return
+    }
+
+    if (!manualInfoImages.length) {
+      setManualInfoError('먼저 공지 이미지(카드뉴스)를 선택해 주세요.')
+      return
+    }
+    setManualInfoLoading(true)
+    try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const accessToken = sessionData?.session?.access_token || session?.access_token || ''
+      const { data, error } = await supabase.functions.invoke('collect-event-info', {
+        body: {
+          mode: 'extract_images',
+          images: manualInfoImages.map((img) => img.dataUrl),
+        },
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      })
+      if (error) {
+        let detailMsg = error.message
+        try {
+          if (error.context && typeof error.context.json === 'function') {
+            const errJson = await error.context.json()
+            if (errJson?.error || errJson?.message) {
+              detailMsg = errJson.error || errJson.message
+            }
+          }
+        } catch {}
+        throw new Error(detailMsg)
+      }
+      const items = (Array.isArray(data?.items) ? data.items : []).map((item, idx) => ({
+        id: `img-${idx + 1}`,
+        checked: true,
+        category: item.category || '기타',
+        title: item.title || '공지 안내',
+        content: item.content || '',
+      }))
+      if (!items.length) {
+        throw new Error('이미지에서 안내 항목을 찾지 못했습니다.')
+      }
+      setManualInfoCandidates(items)
+    } catch (err) {
+      setManualInfoError(err?.message || '이미지 분석에 실패했습니다.')
+    } finally {
+      setManualInfoLoading(false)
+    }
+  }
+
+  async function handleSaveManualInfo() {
+    if (!isAdmin || !selectedSchedule?.id) return
+    const selected = manualInfoCandidates.filter(
+      (item) => item.checked && String(item.title || '').trim() && String(item.content || '').trim()
+    )
+    if (!selected.length) {
+      setManualInfoError('등록할 항목을 1개 이상 선택해 주세요.')
+      return
+    }
+    setManualInfoSaving(true)
+    setManualInfoError('')
+    try {
+      const sourceUrl = manualInfoSourceUrl.trim() || null
+      const rows = selected.map((item) => ({
+        schedule_id: selectedSchedule.id,
+        source_id: null,
+        category: item.category || '기타',
+        title: item.title.trim(),
+        content: item.content.trim(),
+        source_url: sourceUrl,
+        review_status: 'approved',
+      }))
+
+      const { error: directErr } = await supabase.from('event_info_items').insert(rows)
+      if (directErr) {
+        const { data: sessionData } = await supabase.auth.getSession()
+        const accessToken = sessionData?.session?.access_token || session?.access_token || ''
+        const { error: fnErr } = await supabase.functions.invoke('collect-event-info', {
+          body: {
+            mode: 'manual_insert',
+            schedule_id: selectedSchedule.id,
+            source_url: sourceUrl,
+            items: selected,
+          },
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        })
+        if (fnErr) {
+          throw new Error(directErr.message || fnErr.message)
+        }
+      }
+
+      await loadEventInfoItems(selectedSchedule.id)
+      closeManualInfoModal()
+      alert(`${selected.length}개 안내 항목을 등록했습니다.`)
+    } catch (err) {
+      setManualInfoError(err?.message || '안내 항목 저장에 실패했습니다.')
+    } finally {
+      setManualInfoSaving(false)
     }
   }
 
@@ -3074,6 +3315,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       alert(`셋리스트 저장에 실패했습니다.\n${error.message}`)
       return
     }
+    const savedSetlist = setlistDraft.trim() || null
+    const targetId = editingSetlistSchedule.id
+    setSelectedSchedule((prev) =>
+      prev && prev.id === targetId ? { ...prev, setlist: savedSetlist } : prev
+    )
     setEditingSetlistSchedule(null)
     setSetlistDraft('')
     setArchiveAddScheduleId('')
@@ -3760,10 +4006,41 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       return
     }
 
-    setUpdates(data || [])
+    let rows = data || []
+    const existingTitles = new Set(rows.map((row) => String(row.title || '').trim()))
+    const missingAutoUpdates = AUTO_RELEASE_UPDATES.filter(
+      (item) => !existingTitles.has(String(item.title || '').trim())
+    )
+
+    if (missingAutoUpdates.length > 0 && isAdmin) {
+      const payloads = missingAutoUpdates.map((item) => ({
+        title: item.title,
+        content: item.content,
+        is_important: Boolean(item.is_important),
+      }))
+      const { data: insertedUpdates, error: autoInsertErr } = await supabase
+        .from('updates')
+        .insert(payloads)
+        .select('*')
+      if (!autoInsertErr && Array.isArray(insertedUpdates) && insertedUpdates.length) {
+        rows = [...insertedUpdates, ...rows].sort((a, b) =>
+          String(b.created_at || '').localeCompare(String(a.created_at || ''))
+        )
+      }
+    }
+
+    const finalTitles = new Set(rows.map((row) => String(row.title || '').trim()))
+    const fallbackAuto = AUTO_RELEASE_UPDATES.filter(
+      (item) => !finalTitles.has(String(item.title || '').trim())
+    )
+    const mergedUpdates = [...fallbackAuto, ...rows].sort((a, b) =>
+      String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    )
+
+    setUpdates(mergedUpdates)
     setUpdateLoading(false)
-    refreshUpdateNotification(data || [])
-    return data || []
+    refreshUpdateNotification(mergedUpdates)
+    return mergedUpdates
   }
 
   const UPDATE_SEEN_KEY = 'yb-updates-last-seen-at-v1'
@@ -4902,28 +5179,33 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
         .attendance-icon {
           position: absolute !important;
-          left: 5px !important;
+          left: 6px !important;
           top: 50% !important;
           transform: translateY(-50%) !important;
           z-index: 3 !important;
-          width: 11px !important;
-          height: 11px !important;
-          display: inline-flex !important;
-          align-items: center !important;
-          justify-content: center !important;
+          width: 7px !important;
+          height: 7px !important;
+          display: inline-block !important;
           border-radius: 50% !important;
-          color: #fff !important;
-          font-size: 7px !important;
-          font-weight: 900 !important;
-          line-height: 1 !important;
-          box-shadow: 0 1px 2px rgba(0,0,0,.4) !important;
-          border: 1px solid rgba(255,255,255,.5) !important;
+          font-size: 0 !important;
+          line-height: 0 !important;
           pointer-events: none !important;
+          box-sizing: border-box !important;
         }
 
-        .attendance-icon.attendance-참석 { background: #28a86b; }
-        .attendance-icon.attendance-미정 { background: #d69a27; }
-        .attendance-icon.attendance-불참 { background: #d24b5a; }
+        .attendance-icon.attendance-참석 {
+          background: #34d399 !important;
+          box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.2), 0 0 6px rgba(52, 211, 153, 0.55) !important;
+        }
+        .attendance-icon.attendance-미정 {
+          background: #fbbf24 !important;
+          box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.2) !important;
+        }
+        .attendance-icon.attendance-불참 {
+          background: transparent !important;
+          border: 1.5px solid #e15b6d !important;
+          box-shadow: none !important;
+        }
 
         .attendance-section {
           margin: 12px 0 16px;
@@ -9896,9 +10178,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                             className={'attendance-icon attendance-' + attendanceStatuses[schedule.id]}
                                             aria-label={'참석 여부: ' + attendanceStatuses[schedule.id]}
                                             title={'참석 여부: ' + attendanceStatuses[schedule.id]}
-                                          >
-                                            {getAttendanceIcon(attendanceStatuses[schedule.id])}
-                                          </span>
+                                          />
                                         )}
                                         <span
                                           className="event-title"
@@ -10491,16 +10771,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
                         {selectedSchedule.place && (
                           <div className="detail-meta-row">
-                            <strong className="detail-meta-label">장소</strong>
+                            <strong className="detail-meta-label">
+                              {isBroadcastChannelSchedule(selectedSchedule) ? '채널 / 방송사' : '장소'}
+                            </strong>
                             <span className="detail-meta-value">
-                              <a
-                                className="place-link"
-                                href={getAddressHref(selectedSchedule.address || selectedSchedule.place)}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {selectedSchedule.place} ↗
-                              </a>
+                              {isBroadcastChannelSchedule(selectedSchedule) ? (
+                                selectedSchedule.place
+                              ) : (
+                                <a
+                                  className="place-link"
+                                  href={getAddressHref(selectedSchedule.address || selectedSchedule.place)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {selectedSchedule.place} ↗
+                                </a>
+                              )}
                             </span>
                           </div>
                         )}
@@ -10680,6 +10966,24 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                               {collectingEventInfo ? '수집 중…' : '공식 링크 정보 수집'}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className="review-open-button"
+                            onClick={() => openManualInfoModal(selectedSchedule)}
+                          >
+                            공지 텍스트·이미지 안내 추가
+                          </button>
+                          {!NON_PERFORMANCE_TYPES.includes(normalizeScheduleType(selectedSchedule.schedule_type)) &&
+                            !selectedSchedule.isRecurringVirtual &&
+                            !selectedSchedule.isRecurringInstance && (
+                              <button
+                                type="button"
+                                className="review-open-button"
+                                onClick={() => openSetlistEditor(selectedSchedule)}
+                              >
+                                {selectedSchedule.setlist ? '셋리스트 수정' : '셋리스트 등록'}
+                              </button>
+                            )}
                           <button
                             type="button"
                             className="review-open-button"
@@ -11705,14 +12009,20 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 )}
 
                 <label className="form-full-row">
-                  장소
+                  {normalizeScheduleType(form.schedule_type) === '방송/녹화'
+                    ? '채널 / 방송사 (녹화·방청 시 장소)'
+                    : '장소'}
                   <input
                     name="place"
                     value={form.place}
                     onChange={
                       handleFormChange
                     }
-                    placeholder="장소"
+                    placeholder={
+                      normalizeScheduleType(form.schedule_type) === '방송/녹화'
+                        ? '예: SBS, MBC, KBS2 또는 녹화 장소'
+                        : '장소'
+                    }
                   />
                 </label>
 
@@ -11914,6 +12224,198 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       ? '수정 저장'
                       : '요청사항 등록'}
                 </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {showManualInfoModal && selectedSchedule && (
+          <div className="overlay" style={{ zIndex: 1300 }} onClick={closeManualInfoModal}>
+            <div className="sheet auto-import-sheet" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-header">
+                <div>
+                  <span className="sheet-eyebrow">INSTAGRAM / NOTICE IMPORT</span>
+                  <h2>공지 텍스트·이미지 안내 추가</h2>
+                </div>
+                <button type="button" className="close-button" onClick={closeManualInfoModal} aria-label="닫기">×</button>
+              </div>
+              <p className="auto-import-intro">
+                인스타그램 공지 본문을 붙여넣거나 카드뉴스 이미지를 올리면 카테고리별로 자동 정리해 <strong>{selectedSchedule.title}</strong> 상세 탭에 등록합니다.
+              </p>
+
+              <div className="auto-import-mode-tabs" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={manualInfoMode === 'text' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => { setManualInfoMode('text'); setManualInfoError('') }}
+                >
+                  공지 텍스트 붙여넣기
+                </button>
+                <button
+                  type="button"
+                  className={manualInfoMode === 'image' ? 'archive-tab active' : 'archive-tab'}
+                  onClick={() => { setManualInfoMode('image'); setManualInfoError('') }}
+                >
+                  카드뉴스 이미지 업로드
+                </button>
+              </div>
+
+              <label style={{ display: 'block', marginBottom: 10, fontSize: 12, color: '#bbb' }}>
+                원문/인스타 링크 (선택)
+                <input
+                  type="url"
+                  value={manualInfoSourceUrl}
+                  onChange={(e) => setManualInfoSourceUrl(e.target.value)}
+                  placeholder="https://www.instagram.com/p/..."
+                  style={{ width: '100%', marginTop: 5, boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid #353535', background: '#111', color: '#fff' }}
+                />
+              </label>
+
+              {manualInfoMode === 'text' ? (
+                <textarea
+                  className="auto-import-textarea"
+                  rows={7}
+                  value={manualInfoText}
+                  onChange={(e) => setManualInfoText(e.target.value)}
+                  placeholder={`인스타그램 공지 본문이나 안내 문구를 그대로 붙여넣어 주세요.\n\n예:\n[예매 안내]\n예매 오픈: 10월 1일 14:00\n...\n\n[셔틀/주차 안내]\n...`}
+                />
+              ) : (
+                <div style={{ marginBottom: 12 }}>
+                  <input
+                    ref={manualInfoFileRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={handleManualInfoImageChange}
+                  />
+                  <button
+                    type="button"
+                    className="auto-import-secondary-button"
+                    onClick={() => manualInfoFileRef.current?.click()}
+                  >
+                    공지 이미지 선택 (최대 6장)
+                  </button>
+                  {manualInfoImages.length > 0 && (
+                    <p style={{ margin: '8px 0 0', fontSize: 12, color: '#ccc' }}>
+                      선택된 이미지 {manualInfoImages.length}장: {manualInfoImages.map((img) => img.name).join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {manualInfoError && (
+                <p className="error-message" style={{ marginTop: 8 }}>{manualInfoError}</p>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="auto-import-primary-button"
+                  onClick={handleExtractManualInfo}
+                  disabled={manualInfoLoading}
+                >
+                  {manualInfoLoading ? '분석 중…' : '카테고리별 추출 미리보기'}
+                </button>
+              </div>
+
+              {manualInfoCandidates.length > 0 && (
+                <div style={{ marginTop: 16, borderTop: '1px solid #2b2b2b', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <strong style={{ fontSize: 13 }}>추출된 안내 항목 ({manualInfoCandidates.length}건)</strong>
+                  {manualInfoCandidates.map((item) => (
+                    <div key={item.id} style={{ border: '1px solid #303030', borderRadius: 10, padding: 10, background: '#141414', display: 'grid', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          onChange={(e) =>
+                            setManualInfoCandidates((prev) =>
+                              prev.map((c) => (c.id === item.id ? { ...c, checked: e.target.checked } : c))
+                            )
+                          }
+                        />
+                        <select
+                          value={item.category}
+                          onChange={(e) =>
+                            setManualInfoCandidates((prev) =>
+                              prev.map((c) => (c.id === item.id ? { ...c, category: e.target.value } : c))
+                            )
+                          }
+                          style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #444', background: '#1b1b1b', color: '#fff', fontSize: 12 }}
+                        >
+                          {['예매', '주차', '교통', '셔틀', '입장', '취소/변경', '기타'].map((cat) => (
+                            <option key={cat} value={cat}>{cat}</option>
+                          ))}
+                        </select>
+                        <input
+                          value={item.title}
+                          onChange={(e) =>
+                            setManualInfoCandidates((prev) =>
+                              prev.map((c) => (c.id === item.id ? { ...c, title: e.target.value } : c))
+                            )
+                          }
+                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid #444', background: '#1b1b1b', color: '#fff', fontSize: 12 }}
+                        />
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={item.content}
+                        onChange={(e) =>
+                          setManualInfoCandidates((prev) =>
+                            prev.map((c) => (c.id === item.id ? { ...c, content: e.target.value } : c))
+                          )
+                        }
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', borderRadius: 6, border: '1px solid #383838', background: '#101010', color: '#ddd', fontSize: 12, fontFamily: 'inherit', resize: 'vertical' }}
+                      />
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                    <button type="button" className="cancel-button" onClick={closeManualInfoModal}>취소</button>
+                    <button
+                      type="button"
+                      className="save-schedule-button"
+                      style={{ width: 'auto', padding: '0 16px' }}
+                      disabled={manualInfoSaving}
+                      onClick={handleSaveManualInfo}
+                    >
+                      {manualInfoSaving ? '등록 중…' : '선택 항목 바로 등록'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {isAdmin && editingSetlistSchedule && page !== 'archive' && (
+          <div className="overlay" style={{ zIndex: 1300 }} onClick={() => setEditingSetlistSchedule(null)}>
+            <div className="sheet auto-import-sheet" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-header">
+                <div>
+                  <span className="sheet-eyebrow">SETLIST</span>
+                  <h2>셋리스트 등록 · 수정</h2>
+                </div>
+                <button type="button" className="close-button" onClick={() => setEditingSetlistSchedule(null)} aria-label="닫기">×</button>
+              </div>
+              <p style={{ margin: '0 0 12px', fontSize: 13, color: '#bbb' }}>
+                {formatDateText(editingSetlistSchedule.event_date)} · {editingSetlistSchedule.title}
+              </p>
+              <form onSubmit={handleSaveSetlistOnly} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <textarea
+                  value={setlistDraft}
+                  onChange={(e) => setSetlistDraft(e.target.value)}
+                  rows={8}
+                  placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 9, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13, lineHeight: 1.55, fontFamily: 'inherit', resize: 'vertical' }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="cancel-button" onClick={() => setEditingSetlistSchedule(null)}>
+                    취소
+                  </button>
+                  <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px' }} disabled={setlistSaving}>
+                    {setlistSaving ? '저장 중…' : '셋리스트 저장'}
+                  </button>
+                </div>
               </form>
             </div>
           </div>
