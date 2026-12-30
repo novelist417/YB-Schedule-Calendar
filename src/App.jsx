@@ -9337,14 +9337,24 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           </section>
         ) : page === 'archive' ? (() => {
           const todayIso = getLocalTodayIso()
-          const nonRecurring = schedules.filter((s) => isAttendanceEligibleSchedule(s))
-          const yearSet = new Set([String(new Date().getFullYear())])
+          const nonRecurring = schedules.filter(
+            (s) =>
+              isAttendanceEligibleSchedule(s) &&
+              (isAdmin || !(s.event_date || '').startsWith('2026'))
+          )
+          const yearSet = new Set()
+          const currentYearStr = String(new Date().getFullYear())
+          if (isAdmin || currentYearStr !== '2026') {
+            yearSet.add(currentYearStr)
+          }
           nonRecurring.forEach((s) => {
             if (s.event_date) yearSet.add(s.event_date.slice(0, 4))
           })
           const availableYears = [...yearSet].sort((a, b) => b.localeCompare(a))
 
-          const matchYear = (s) => archiveYear === 'all' || (s.event_date || '').startsWith(archiveYear)
+          const effectiveArchiveYear = !isAdmin && archiveYear === '2026' ? 'all' : archiveYear
+          const matchYear = (s) =>
+            effectiveArchiveYear === 'all' || (s.event_date || '').startsWith(effectiveArchiveYear)
 
           const attendedAll = nonRecurring
             .filter((s) => attendanceStatuses[s.id] === '참석' && matchYear(s))
