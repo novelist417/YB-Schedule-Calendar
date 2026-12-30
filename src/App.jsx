@@ -1298,6 +1298,42 @@ function App() {
   const autoImportFileRef = useRef(null)
   const [showAddScheduleMenu, setShowAddScheduleMenu] = useState(false)
 
+  useEffect(() => {
+    if (!showTypeFilter && !showMonthPicker && !showAddScheduleMenu) return
+    const handleOutsidePress = (event) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      if (showTypeFilter && !target.closest('.schedule-type-filter-wrap')) {
+        setShowTypeFilter(false)
+      }
+      if (
+        showMonthPicker &&
+        !target.closest('.calendar-month-picker-trigger') &&
+        !target.closest('.calendar-month-picker')
+      ) {
+        setShowMonthPicker(false)
+      }
+      if (showAddScheduleMenu && !target.closest('.add-schedule-menu')) {
+        setShowAddScheduleMenu(false)
+      }
+    }
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setShowTypeFilter(false)
+        setShowMonthPicker(false)
+        setShowAddScheduleMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsidePress)
+    document.addEventListener('touchstart', handleOutsidePress, { passive: true })
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleOutsidePress)
+      document.removeEventListener('touchstart', handleOutsidePress)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [showTypeFilter, showMonthPicker, showAddScheduleMenu])
+
   // 관리자 요청사항 필터
   const [requestStatusFilter, setRequestStatusFilter] =
     useState('pending')
