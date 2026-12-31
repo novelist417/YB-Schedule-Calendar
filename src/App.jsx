@@ -10382,7 +10382,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                               </div>
                             )}
 
-                            {ranked.length > 0 && (
+                            {poll.poll_type === 'choice' && ranked.length > 0 && (
                               <div className="recap-songs-list" style={{ marginTop: 2 }}>
                                 {ranked.slice(0, 10).map((entry, idx) => {
                                   const pct = totalVotes > 0 ? Math.round((entry.count / totalVotes) * 100) : 0
@@ -10404,7 +10404,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                               </div>
                             )}
 
-                            {comments.length > 0 && (
+                            {poll.poll_type !== 'choice' && responses.length > 0 && (
+                              <div style={{ marginTop: 6, paddingTop: 10, borderTop: '1px solid #222', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <strong style={{ fontSize: 12, color: '#aaa' }}>YBEEZ 참여 내역 ({responses.length})</strong>
+                                {responses.slice(0, 30).map((c) => (
+                                  <div key={c.id} style={{ padding: '8px 10px', borderRadius: 8, background: '#0e0e0e', border: '1px solid #202020', fontSize: 12.5, lineHeight: 1.5, color: '#ddd' }}>
+                                    <strong style={{ color: '#ea8e9c', marginRight: c.comment ? 8 : 0 }}>{c.answer_text}</strong>
+                                    {c.comment && <span>{c.comment}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {poll.poll_type === 'choice' && comments.length > 0 && (
                               <div style={{ marginTop: 6, paddingTop: 10, borderTop: '1px solid #222', display: 'flex', flexDirection: 'column', gap: 6 }}>
                                 <strong style={{ fontSize: 12, color: '#aaa' }}>YBEEZ 한마디 ({comments.length})</strong>
                                 {comments.slice(0, 12).map((c) => (
@@ -10414,6 +10426,25 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                   </div>
                                 ))}
                               </div>
+                            )}
+
+                            {isAdmin && poll.poll_type !== 'choice' && ranked.length > 0 && (
+                              <details style={{ marginTop: 4, fontSize: 12, color: '#888' }}>
+                                <summary style={{ cursor: 'pointer', userSelect: 'none' }}>
+                                  관리자용 집계 미리보기 ({ranked.length}개 항목)
+                                </summary>
+                                <div className="recap-songs-list" style={{ marginTop: 8 }}>
+                                  {ranked.map((entry, idx) => (
+                                    <div className="recap-song-row" key={entry.label}>
+                                      <span className="recap-song-rank">{idx + 1}</span>
+                                      <div className="recap-song-main">
+                                        <strong className="recap-song-title">{entry.label}</strong>
+                                      </div>
+                                      <span className="recap-song-count">{entry.count}표</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
                             )}
                           </article>
                         )
