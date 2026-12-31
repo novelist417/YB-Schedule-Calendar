@@ -63,6 +63,23 @@ function isBroadcastChannelSchedule(schedule) {
 
 const AUTO_RELEASE_UPDATES = [
   {
+    datePrefix: '2026.12.31',
+    title: '🏆 2026 YB 어워즈 투표 안내 (12.31 ~ 01.04)',
+    content: [
+      '올 한 해를 마무리하며 YBEEZ가 직접 뽑는 [2026 YB 어워즈]를 진행합니다!',
+      '',
+      '• 투표 기간: 2026.12.31(목) ~ 2027.01.04(일)',
+      '• 결과 발표: 2027.01.05(월)',
+      '• 참여 방법: 상단 [아카이브 → YBEEZ 설문 · 어워즈]에서 부문별 1인 1표 참여',
+      '',
+      '1. 🏆 2026 최고의 YB 라이브 곡',
+      '2. 🎸 2026 가장 기억에 남았던 공연·무대',
+      '3. ✨ 2027년 꼭 듣고 싶은 YB 라이브 곡',
+    ].join('\n'),
+    is_important: true,
+    created_at: '2026-12-31T01:57:00.000Z',
+  },
+  {
     datePrefix: '2026.12.30',
     title: '2026.12.30 업데이트',
     content: [
