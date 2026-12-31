@@ -3608,7 +3608,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
   async function handleDeleteSinglePollResponse(respId) {
     if (!session?.user?.id || !respId) return
-    if (!window.confirm('정말 삭제하시겠습니까?')) return
+    if (!window.confirm('정말 삭제하시겠습니까?\n삭제하면 투표권이 다시 복구됩니다.')) return
     setPollSubmittingId(respId)
     const { error } = await supabase
       .from('ybeez_poll_responses')
