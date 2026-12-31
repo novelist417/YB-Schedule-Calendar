@@ -6108,32 +6108,76 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
         }
 
         .info-menu-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+          display: flex;
+          flex-direction: column;
           gap: 12px;
-          margin-top: 24px;
+          margin-top: 22px;
         }
 
         .info-menu-card {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          width: 100%;
           text-align: left;
-          border: 1px solid #333;
-          border-radius: 12px;
-          background: #1d1d1d;
+          border: 1px solid #2e2e2e;
+          border-radius: 14px;
+          background: linear-gradient(135deg, #191919 0%, #121212 100%);
           color: #fff;
-          padding: 18px;
+          padding: 16px 18px;
           cursor: pointer;
+          transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+        }
+
+        .info-menu-card:hover {
+          border-color: #7b202d;
+          background: linear-gradient(135deg, rgba(123, 32, 45, 0.18) 0%, #141414 100%);
+          transform: translateY(-1px);
+        }
+
+        .info-menu-icon {
+          flex: 0 0 42px;
+          width: 42px;
+          height: 42px;
+          border-radius: 11px;
+          background: rgba(123, 32, 45, 0.22);
+          border: 1px solid #4d2028;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 19px;
+          line-height: 1;
+        }
+
+        .info-menu-card.is-admin-card .info-menu-icon {
+          background: #232323;
+          border-color: #3a3a3a;
+        }
+
+        .info-menu-content {
+          flex: 1 1 auto;
+          min-width: 0;
         }
 
         .info-menu-card strong {
-          display: block;
-          font-size: 16px;
-          margin-bottom: 7px;
-        }
-
-        .info-update-menu-title {
-          display: flex !important;
+          display: flex;
           align-items: center;
           gap: 7px;
+          font-size: 16px;
+          font-weight: 800;
+          margin-bottom: 4px;
+          color: #fff;
+        }
+
+        .info-menu-arrow {
+          flex: 0 0 auto;
+          font-size: 20px;
+          color: #777;
+          line-height: 1;
+        }
+
+        .info-menu-card:hover .info-menu-arrow {
+          color: #ea8e9c;
         }
 
         .new-update-dot {
@@ -6147,11 +6191,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           vertical-align: middle;
         }
 
-        .info-menu-card span {
+        .info-menu-card .info-menu-desc {
           display: block;
-          color: #aaa;
+          color: #a6a6a6;
           font-size: 13px;
-          line-height: 1.5;
+          line-height: 1.45;
         }
 
         .guide-gallery-card { width: 100%; }
@@ -8766,14 +8810,22 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             {infoSection === 'home' ? (
               <div className="info-menu-grid">
                 {isAdmin && (
-                  <button type="button" className="info-menu-card" onClick={() => { setPage('event-review'); loadEventReviewQueue() }}>
-                    <strong>일정 정보 검토</strong>
-                    <span>자동 수집된 정보를 확인하고 수정·승인합니다.</span>
+                  <button type="button" className="info-menu-card is-admin-card" onClick={() => { setPage('event-review'); loadEventReviewQueue() }}>
+                    <span className="info-menu-icon" aria-hidden="true">⚙️</span>
+                    <div className="info-menu-content">
+                      <strong>일정 정보 검토</strong>
+                      <span className="info-menu-desc">자동 수집된 정보를 확인하고 수정·승인합니다.</span>
+                    </div>
+                    <span className="info-menu-arrow" aria-hidden="true">›</span>
                   </button>
                 )}
                 <button type="button" className="info-menu-card" onClick={() => { setInfoSection('updates'); setPage('updates'); loadUpdates().then((rows) => markUpdatesAsSeen(rows)) }}>
-                  <strong className="info-update-menu-title">공지&업데이트{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" />}</strong>
-                  <span>중요 공지와 변경·추가된 기능을 확인합니다.</span>
+                  <span className="info-menu-icon" aria-hidden="true">📢</span>
+                  <div className="info-menu-content">
+                    <strong>공지 &amp; 업데이트{hasUnreadUpdates && <i className="new-update-dot" aria-label="새 업데이트" />}</strong>
+                    <span className="info-menu-desc">중요 공지와 새로 바뀐 기능을 확인합니다.</span>
+                  </div>
+                  <span className="info-menu-arrow" aria-hidden="true">›</span>
                 </button>
 
                 <button type="button" className="info-menu-card" onClick={() => {
@@ -8781,33 +8833,40 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   setInfoSection('requests'); setPage('requests');
                   if (isAdmin) loadAllRequests(); else loadMyRequests()
                 }}>
-                  <strong>
-                    요청사항
-                    {isAdmin && (() => {
-                      const pendingCount = allRequests.filter((r) => r.status !== 'done').length
-                      return pendingCount > 0 ? (
-                        <span
-                          style={{
-                            marginLeft: 8,
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            background: '#7b202d',
-                            color: '#fff',
-                            fontSize: 11,
-                            fontWeight: 700,
-                          }}
-                        >
-                          미처리 {pendingCount}
-                        </span>
-                      ) : null
-                    })()}
-                  </strong>
-                  <span>{session ? '일정 추가·수정 등의 요청을 남깁니다.' : '로그인 후 요청사항을 남길 수 있습니다.'}</span>
+                  <span className="info-menu-icon" aria-hidden="true">✉️</span>
+                  <div className="info-menu-content">
+                    <strong>
+                      일정 제보 · 요청사항
+                      {isAdmin && (() => {
+                        const pendingCount = allRequests.filter((r) => r.status !== 'done').length
+                        return pendingCount > 0 ? (
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: '#7b202d',
+                              color: '#fff',
+                              fontSize: 11,
+                              fontWeight: 700,
+                            }}
+                          >
+                            미처리 {pendingCount}
+                          </span>
+                        ) : null
+                      })()}
+                    </strong>
+                    <span className="info-menu-desc">{session ? '빠진 일정 추가, 시간·장소 수정을 요청합니다.' : '로그인 후 일정 제보·수정 요청을 남길 수 있습니다.'}</span>
+                  </div>
+                  <span className="info-menu-arrow" aria-hidden="true">›</span>
                 </button>
 
                 <button type="button" className="info-menu-card" onClick={() => setInfoSection('guide')}>
-                  <strong>이용 가이드</strong>
-                  <span>앱 사용 방법을 이미지로 확인합니다.</span>
+                  <span className="info-menu-icon" aria-hidden="true">📖</span>
+                  <div className="info-menu-content">
+                    <strong>이용 가이드</strong>
+                    <span className="info-menu-desc">캘린더·아카이브 사용 방법을 이미지로 봅니다.</span>
+                  </div>
+                  <span className="info-menu-arrow" aria-hidden="true">›</span>
                 </button>
 
               </div>
