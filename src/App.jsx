@@ -125,12 +125,78 @@ function getLocalTodayIso() {
   return `${y}-${m}-${d}`
 }
 
+function extractSetlistFromPostText(rawText) {
+  const rawLines = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  if (!rawLines.length) return []
+
+  const hasPostNoise =
+    rawLines.some((l) => /^#/.test(l) || /setlist|셋리스트/i.test(l)) ||
+    rawLines.some((l) => /(?:반가웠습니다|고마웠고|함께해주|또 만나요)/.test(l))
+
+  const headerIdx = rawLines.findIndex((l) => /(?:set\s*list|셋리스트)/i.test(l))
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 0
+  const songs = []
+
+  for (let i = startIdx; i < rawLines.length; i += 1) {
+    const line = rawLines[i]
+    if (/^#/.test(line) || /간단히\s*보기$/.test(line)) break
+    if (/^\d{1,2}월\s*\d{1,2}일$/.test(line)) break
+    if (/^(?:퇴장\s*떼창\s*송|퇴장곡|엔딩\s*곡|BGM)\s*[:：]/i.test(line)) continue
+
+    const encoreMatch = line.match(/^(?:앵콜|앙코르|encore)\s*[:：]\s*(.+)$/i)
+    if (encoreMatch) {
+      const parts = encoreMatch[1]
+        .split(/[,/]/)
+        .map((s) => s.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim())
+        .filter(Boolean)
+      songs.push(...parts)
+      continue
+    }
+
+    const numberedMatch = line.match(/^\d{1,2}\s*[.)\-:]\s*(.+)$/)
+    if (numberedMatch) {
+      const song = numberedMatch[1].trim()
+      if (song) songs.push(song)
+      continue
+    }
+
+    if (!hasPostNoise) {
+      songs.push(line)
+    } else if (headerIdx >= 0 && line.length <= 45 && !/[!?.~]$/.test(line) && !/(?:고마웠|반가웠|감사|함께|페스티벌|콘서트|공연)/.test(line)) {
+      songs.push(line)
+    }
+  }
+
+  return songs
+}
+
 function parseSetlistLines(setlistText) {
-  return String(setlistText || '')
+  const raw = String(setlistText || '')
+  if (/(?:set\s*list|셋리스트|^#)/im.test(raw)) {
+    const extracted = extractSetlistFromPostText(raw)
+    if (extracted.length) return extracted
+  }
+  return raw
     .split(/\r?\n+/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => line.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim() || line)
+    .flatMap((line) => {
+      if (/^(?:퇴장\s*떼창\s*송|퇴장곡|엔딩\s*곡|BGM)\s*[:：]/i.test(line)) return []
+      const encoreMatch = line.match(/^(?:앵콜|앙코르|encore)\s*[:：]\s*(.+)$/i)
+      if (encoreMatch) {
+        return encoreMatch[1]
+          .split(/[,/]/)
+          .map((s) => s.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim())
+          .filter(Boolean)
+      }
+      const cleaned = line.replace(/^\d{1,2}\s*[.)\-:]\s*/, '').trim()
+      return cleaned ? [cleaned] : []
+    })
 }
 
 const DETAIL_TAB_CONFIG = [
@@ -3506,11 +3572,15 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
   async function handleSaveSetlistOnly(e) {
     e.preventDefault()
     if (!isAdmin || !editingSetlistSchedule) return
+    const extracted = extractSetlistFromPostText(setlistDraft)
+    const normalizedSetlist = (extracted.length ? extracted : parseSetlistLines(setlistDraft)).join('\n')
+    const savedSetlist = normalizedSetlist.trim() || null
+    const targetId = editingSetlistSchedule.id
     setSetlistSaving(true)
     const { error } = await supabase
       .from('schedules')
       .update({
-        setlist: setlistDraft.trim() || null,
+        setlist: savedSetlist,
         updated_at: new Date().toISOString(),
       })
       .eq('id', editingSetlistSchedule.id)
@@ -3519,8 +3589,6 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       alert(`셋리스트 저장에 실패했습니다.\n${error.message}`)
       return
     }
-    const savedSetlist = setlistDraft.trim() || null
-    const targetId = editingSetlistSchedule.id
     setSelectedSchedule((prev) =>
       prev && prev.id === targetId ? { ...prev, setlist: savedSetlist } : prev
     )
@@ -10026,16 +10094,28 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                         value={setlistDraft}
                         onChange={(e) => setSetlistDraft(e.target.value)}
                         rows={6}
-                        placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                        placeholder="곡 목록 또는 인스타 공지 본문을 그대로 붙여넣어 주세요"
                         style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 9, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13, lineHeight: 1.55, fontFamily: 'inherit', resize: 'vertical' }}
                       />
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                        <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
-                          취소
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="archive-card-btn"
+                          onClick={() => {
+                            const extracted = extractSetlistFromPostText(setlistDraft)
+                            if (extracted.length) setSetlistDraft(extracted.join('\n'))
+                          }}
+                        >
+                          ✨ 인스타 본문에서 곡만 추출
                         </button>
-                        <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px', height: 36 }} disabled={setlistSaving}>
-                          {setlistSaving ? '저장 중…' : '셋리스트 저장'}
-                        </button>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button type="button" className="archive-card-btn" onClick={() => setEditingSetlistSchedule(null)}>
+                            취소
+                          </button>
+                          <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px', height: 36 }} disabled={setlistSaving}>
+                            {setlistSaving ? '저장 중…' : '셋리스트 저장'}
+                          </button>
+                        </div>
                       </div>
                     </form>
                   )}
@@ -13010,16 +13090,28 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   value={setlistDraft}
                   onChange={(e) => setSetlistDraft(e.target.value)}
                   rows={8}
-                  placeholder="한 줄에 한 곡씩 입력해 주세요 (예: 나는 나비)"
+                  placeholder="곡 목록 또는 인스타 공지 본문을 그대로 붙여넣어 주세요"
                   style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 9, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13, lineHeight: 1.55, fontFamily: 'inherit', resize: 'vertical' }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button type="button" className="cancel-button" onClick={() => setEditingSetlistSchedule(null)}>
-                    취소
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="archive-card-btn"
+                    onClick={() => {
+                      const extracted = extractSetlistFromPostText(setlistDraft)
+                      if (extracted.length) setSetlistDraft(extracted.join('\n'))
+                    }}
+                  >
+                    ✨ 인스타 본문에서 곡만 추출
                   </button>
-                  <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px' }} disabled={setlistSaving}>
-                    {setlistSaving ? '저장 중…' : '셋리스트 저장'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="cancel-button" onClick={() => setEditingSetlistSchedule(null)}>
+                      취소
+                    </button>
+                    <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px' }} disabled={setlistSaving}>
+                      {setlistSaving ? '저장 중…' : '셋리스트 저장'}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>
