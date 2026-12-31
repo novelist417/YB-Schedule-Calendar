@@ -3452,36 +3452,111 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     setPollsLoading(false)
   }
 
+  function normalizePollAnswerKey(value) {
+    return String(value || '')
+      .replace(/\s+/g, '')
+      .toLowerCase()
+      .trim()
+  }
+
   async function handleSubmitPollResponse(poll) {
     if (!session?.user?.id) {
       openAuthPrompt()
       return
     }
-    const draft = pollDrafts[poll.id] || {}
-    const answerText = String(draft.answer_text || '').trim()
-    const commentText = String(draft.comment || '').trim()
-    if (!answerText) {
-      alert(poll.poll_type === 'choice' ? '보기를 선택해 주세요.' : '답변을 입력해 주세요.')
-      return
+    const myExisting = ybeezPollResponses.filter(
+      (r) => r.poll_id === poll.id && r.user_id === session.user.id
+    )
+    const fallbackDraft = myExisting.length
+      ? {
+          items: myExisting.slice(0, 3).map((r) => ({
+            answer_text: r.answer_text || '',
+            comment: r.comment || '',
+          })),
+          comment: myExisting[0]?.comment || '',
+        }
+      : { items: [{ answer_text: '', comment: '' }], comment: '' }
+    const draft = pollDrafts[poll.id] || fallbackDraft
+
+    let entries = []
+    if (poll.poll_type === 'choice') {
+      const selected = Array.isArray(draft.selectedOptions)
+        ? draft.selectedOptions
+        : (draft.items || []).map((it) => it.answer_text).filter(Boolean)
+      const sharedComment = String(draft.comment || '').trim()
+      entries = selected.slice(0, 3).map((opt, idx) => ({
+        answer_text: String(opt).trim(),
+        comment: idx === 0 ? sharedComment : '',
+      }))
+      if (!entries.length) {
+        alert('보기를 1개 이상 선택해 주세요. (최대 3개)')
+        return
+      }
+    } else {
+      entries = (draft.items || [])
+        .map((it) => ({
+          answer_text: String(it?.answer_text || '').trim(),
+          comment: String(it?.comment || '').trim(),
+        }))
+        .filter((it) => it.answer_text.length > 0)
+        .slice(0, 3)
+
+      if (!entries.length) {
+        alert('답변을 1개 이상 입력해 주세요. (최대 3개)')
+        return
+      }
+
+      const seenKeys = new Set()
+      for (const entry of entries) {
+        const key = normalizePollAnswerKey(entry.answer_text)
+        if (seenKeys.has(key)) {
+          alert(`"${entry.answer_text}" 항목이 중복되었습니다.\n부문별 중복 투표는 불가합니다.`)
+          return
+        }
+        seenKeys.add(key)
+      }
     }
+
     setPollSubmittingId(poll.id)
-    const { error } = await supabase
+    const { error: deleteErr } = await supabase
       .from('ybeez_poll_responses')
-      .upsert(
-        {
-          poll_id: poll.id,
-          user_id: session.user.id,
-          answer_text: answerText.slice(0, 80),
-          comment: commentText ? commentText.slice(0, 200) : null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'poll_id,user_id' }
-      )
-    setPollSubmittingId('')
-    if (error) {
-      alert(`응답 저장에 실패했습니다.\n${error.message}`)
+      .delete()
+      .eq('poll_id', poll.id)
+      .eq('user_id', session.user.id)
+
+    if (deleteErr) {
+      setPollSubmittingId('')
+      alert(`응답 저장에 실패했습니다.\n${deleteErr.message}`)
       return
     }
+
+    const nowIso = new Date().toISOString()
+    const payloadRows = entries.map((entry) => ({
+      poll_id: poll.id,
+      user_id: session.user.id,
+      answer_text: entry.answer_text.slice(0, 80),
+      comment: entry.comment ? entry.comment.slice(0, 200) : null,
+      updated_at: nowIso,
+    }))
+
+    const { error: insertErr } = await supabase
+      .from('ybeez_poll_responses')
+      .insert(payloadRows)
+
+    setPollSubmittingId('')
+    if (insertErr) {
+      if (insertErr.code === '23505') {
+        alert('다중 투표를 저장하려면 Supabase SQL에서 기존 1인 1표 제약을 먼저 해제해 주세요.')
+      } else {
+        alert(`응답 저장에 실패했습니다.\n${insertErr.message}`)
+      }
+      return
+    }
+    setPollDrafts((prev) => {
+      const next = { ...prev }
+      delete next[poll.id]
+      return next
+    })
     await loadYbeezPolls()
   }
 
@@ -3498,7 +3573,10 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
       alert(`응답 삭제에 실패했습니다.\n${error.message}`)
       return
     }
-    setPollDrafts((prev) => ({ ...prev, [pollId]: { answer_text: '', comment: '' } }))
+    setPollDrafts((prev) => ({
+      ...prev,
+      [pollId]: { items: [{ answer_text: '', comment: '' }], selectedOptions: [], comment: '' },
+    }))
     await loadYbeezPolls()
   }
 
@@ -10229,12 +10307,19 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       .filter((p) => isAdmin || p.is_published !== false)
                       .map((poll) => {
                         const responses = ybeezPollResponses.filter((r) => r.poll_id === poll.id)
-                        const myResp = session?.user?.id
-                          ? responses.find((r) => r.user_id === session.user.id)
-                          : null
+                        const myResps = session?.user?.id
+                          ? responses.filter((r) => r.user_id === session.user.id)
+                          : []
+                        const hasMyResp = myResps.length > 0
                         const draft = pollDrafts[poll.id] ?? {
-                          answer_text: myResp?.answer_text || '',
-                          comment: myResp?.comment || '',
+                          items: hasMyResp
+                            ? myResps.slice(0, 3).map((r) => ({
+                                answer_text: r.answer_text || '',
+                                comment: r.comment || '',
+                              }))
+                            : [{ answer_text: '', comment: '' }],
+                          selectedOptions: myResps.slice(0, 3).map((r) => r.answer_text).filter(Boolean),
+                          comment: myResps.find((r) => r.comment)?.comment || '',
                         }
                         const countMap = new Map()
                         if (poll.poll_type === 'choice' && Array.isArray(poll.options)) {
@@ -10258,6 +10343,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                           .filter((item) => poll.poll_type === 'choice' || item.count > 0)
                           .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'ko'))
                         const totalVotes = responses.length
+                        const totalParticipants = new Set(responses.map((r) => r.user_id).filter(Boolean)).size
                         const maxVotes = Math.max(1, ...ranked.map((r) => r.count))
                         const comments = responses.filter((r) => String(r.comment || '').trim().length > 0)
 
@@ -10279,7 +10365,9 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                   >
                                     {poll.is_active ? '진행 중' : '마감'}
                                   </span>
-                                  <span style={{ fontSize: 12, color: '#999' }}>총 {totalVotes}명 참여</span>
+                                  <span style={{ fontSize: 12, color: '#999' }}>
+                                    총 {totalParticipants}명 참여 · {totalVotes}표 (부문별 최대 3표 · 중복 불가)
+                                  </span>
                                 </div>
                                 <strong style={{ fontSize: 16, color: '#fff', display: 'block' }}>{poll.title}</strong>
                                 {poll.description && (
@@ -10304,7 +10392,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                               <div style={{ padding: 12, borderRadius: 10, background: '#0e0e0e', border: '1px solid #262626', display: 'flex', flexDirection: 'column', gap: 9 }}>
                                 {!session?.user ? (
                                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                                    <span style={{ fontSize: 12.5, color: '#bbb' }}>로그인하면 1인 1표로 참여하고 언제든 수정할 수 있어요.</span>
+                                    <span style={{ fontSize: 12.5, color: '#bbb' }}>로그인하면 부문별 최대 3개까지 투표할 수 있어요. (중복 불가)</span>
                                     <button type="button" className="archive-card-btn" onClick={openAuthPrompt}>
                                       로그인하고 참여하기
                                     </button>
@@ -10312,59 +10400,131 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                 ) : (
                                   <>
                                     {poll.poll_type === 'choice' && Array.isArray(poll.options) ? (
-                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                                        {poll.options.map((opt) => {
-                                          const selected = draft.answer_text === opt
-                                          return (
-                                            <button
-                                              type="button"
-                                              key={opt}
-                                              className={selected ? 'form-member-chip active' : 'form-member-chip'}
-                                              onClick={() =>
+                                      <>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                                          {poll.options.map((opt) => {
+                                            const selectedList = Array.isArray(draft.selectedOptions) ? draft.selectedOptions : []
+                                            const selected = selectedList.includes(opt)
+                                            return (
+                                              <button
+                                                type="button"
+                                                key={opt}
+                                                className={selected ? 'form-member-chip active' : 'form-member-chip'}
+                                                onClick={() => {
+                                                  let next = selectedList
+                                                  if (selected) {
+                                                    next = selectedList.filter((item) => item !== opt)
+                                                  } else if (selectedList.length >= 3) {
+                                                    alert('최대 3개까지 선택할 수 있습니다.')
+                                                    return
+                                                  } else {
+                                                    next = [...selectedList, opt]
+                                                  }
+                                                  setPollDrafts((prev) => ({
+                                                    ...prev,
+                                                    [poll.id]: { ...draft, selectedOptions: next },
+                                                  }))
+                                                }}
+                                              >
+                                                {opt}
+                                              </button>
+                                            )
+                                          })}
+                                        </div>
+                                        <input
+                                          value={draft.comment || ''}
+                                          onChange={(e) =>
+                                            setPollDrafts((prev) => ({
+                                              ...prev,
+                                              [poll.id]: { ...draft, comment: e.target.value },
+                                            }))
+                                          }
+                                          placeholder="이유나 한마디를 남겨보세요 (선택)"
+                                          style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #2b2b2b', background: '#141414', color: '#ddd', fontSize: 12.5 }}
+                                        />
+                                      </>
+                                    ) : (
+                                      <>
+                                        {(draft.items || [{ answer_text: '', comment: '' }]).map((item, idx) => (
+                                          <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '9px 10px', borderRadius: 8, background: '#121212', border: '1px solid #242424' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#ea8e9c' }}>
+                                                선택 {idx + 1} {(draft.items || []).length === 1 ? '(최대 3개까지 추가 가능)' : ''}
+                                              </span>
+                                              {(draft.items || []).length > 1 && (
+                                                <button
+                                                  type="button"
+                                                  className="archive-card-btn"
+                                                  style={{ padding: '2px 8px', fontSize: 11 }}
+                                                  onClick={() => {
+                                                    const nextItems = (draft.items || []).filter((_, i) => i !== idx)
+                                                    setPollDrafts((prev) => ({
+                                                      ...prev,
+                                                      [poll.id]: { ...draft, items: nextItems.length ? nextItems : [{ answer_text: '', comment: '' }] },
+                                                    }))
+                                                  }}
+                                                >
+                                                  삭제
+                                                </button>
+                                              )}
+                                            </div>
+                                            <input
+                                              value={item.answer_text}
+                                              onChange={(e) => {
+                                                const nextItems = (draft.items || []).map((entry, i) =>
+                                                  i === idx ? { ...entry, answer_text: e.target.value } : entry
+                                                )
                                                 setPollDrafts((prev) => ({
                                                   ...prev,
-                                                  [poll.id]: { ...draft, answer_text: opt },
+                                                  [poll.id]: { ...draft, items: nextItems },
                                                 }))
-                                              }
-                                            >
-                                              {opt}
-                                            </button>
-                                          )
-                                        })}
-                                      </div>
-                                    ) : (
-                                      <input
-                                        value={draft.answer_text}
-                                        onChange={(e) =>
-                                          setPollDrafts((prev) => ({
-                                            ...prev,
-                                            [poll.id]: { ...draft, answer_text: e.target.value },
-                                          }))
-                                        }
-                                        placeholder="곡 제목 또는 공연명을 입력해 주세요 (예: 나는 나비)"
-                                        style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid #353535', background: '#141414', color: '#fff', fontSize: 13 }}
-                                      />
+                                              }}
+                                              placeholder="곡 제목 또는 공연명을 입력해 주세요 (예: 나는 나비)"
+                                              style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 7, border: '1px solid #353535', background: '#181818', color: '#fff', fontSize: 13 }}
+                                            />
+                                            <input
+                                              value={item.comment}
+                                              onChange={(e) => {
+                                                const nextItems = (draft.items || []).map((entry, i) =>
+                                                  i === idx ? { ...entry, comment: e.target.value } : entry
+                                                )
+                                                setPollDrafts((prev) => ({
+                                                  ...prev,
+                                                  [poll.id]: { ...draft, items: nextItems },
+                                                }))
+                                              }}
+                                              placeholder="이유나 한마디를 남겨보세요 (선택)"
+                                              style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: 7, border: '1px solid #2b2b2b', background: '#161616', color: '#ddd', fontSize: 12 }}
+                                            />
+                                          </div>
+                                        ))}
+                                        {(draft.items || []).length < 3 && (
+                                          <button
+                                            type="button"
+                                            className="archive-card-btn"
+                                            style={{ alignSelf: 'flex-start', fontSize: 12 }}
+                                            onClick={() => {
+                                              const nextItems = [...(draft.items || []), { answer_text: '', comment: '' }]
+                                              setPollDrafts((prev) => ({
+                                                ...prev,
+                                                [poll.id]: { ...draft, items: nextItems },
+                                              }))
+                                            }}
+                                          >
+                                            + 항목 추가 ({(draft.items || []).length}/3)
+                                          </button>
+                                        )}
+                                      </>
                                     )}
-                                    <input
-                                      value={draft.comment}
-                                      onChange={(e) =>
-                                        setPollDrafts((prev) => ({
-                                          ...prev,
-                                          [poll.id]: { ...draft, comment: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="이유나 한마디를 남겨보세요 (선택)"
-                                      style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #2b2b2b', background: '#141414', color: '#ddd', fontSize: 12.5 }}
-                                    />
                                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                                      {myResp && (
+                                      {hasMyResp && (
                                         <button
                                           type="button"
                                           className="archive-card-btn"
                                           disabled={pollSubmittingId === poll.id}
                                           onClick={() => handleDeletePollResponse(poll.id)}
                                         >
-                                          내 답변 취소
+                                          내 답변 전체 취소
                                         </button>
                                       )}
                                       <button
@@ -10374,7 +10534,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                                         disabled={pollSubmittingId === poll.id}
                                         onClick={() => handleSubmitPollResponse(poll)}
                                       >
-                                        {pollSubmittingId === poll.id ? '저장 중…' : myResp ? '내 답변 수정' : '투표 / 등록하기'}
+                                        {pollSubmittingId === poll.id ? '저장 중…' : hasMyResp ? '내 답변 수정' : '투표 / 등록하기'}
                                       </button>
                                     </div>
                                   </>
