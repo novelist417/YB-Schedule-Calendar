@@ -7829,11 +7829,18 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           overflow-wrap: anywhere;
         }
 
-        .important-notice-confirm {
-          display: block;
-          width: 100%;
+        .important-notice-actions {
+          display: flex;
+          gap: 8px;
           flex-shrink: 0;
           margin-top: 16px;
+        }
+
+        .important-notice-confirm {
+          display: block;
+          flex: 1 1 0;
+          width: 100%;
+          margin-top: 0;
           padding: 11px 14px;
           border: 0;
           border-radius: 8px;
@@ -7846,6 +7853,16 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
 
         .important-notice-confirm:hover {
           background: #922837;
+        }
+
+        .important-notice-confirm.secondary {
+          background: #2f2f2f;
+          color: #ddd;
+        }
+
+        .important-notice-confirm.secondary:hover {
+          background: #3d3d3d;
+          color: #fff;
         }
 
         /* =========================================================
@@ -12974,9 +12991,37 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 )}
                 <p>{importantNotice.content}</p>
               </div>
-              <button type="button" className="important-notice-confirm" onClick={closeImportantNotice}>
-                확인
-              </button>
+              {(() => {
+                const isPollNotice = /(?:어워즈|YBEEZ\s*설문|투표\s*기간)/i.test(
+                  `${importantNotice.title || ''} ${importantNotice.content || ''}`
+                )
+                return (
+                  <div className="important-notice-actions">
+                    {isPollNotice && (
+                      <button
+                        type="button"
+                        className="important-notice-confirm"
+                        style={{ flex: '1.6 1 0' }}
+                        onClick={() => {
+                          closeImportantNotice()
+                          setFocusedArchiveScheduleId(null)
+                          setPage('archive')
+                          setArchiveTab('poll')
+                        }}
+                      >
+                        🏆 투표하러 가기
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={isPollNotice ? 'important-notice-confirm secondary' : 'important-notice-confirm'}
+                      onClick={closeImportantNotice}
+                    >
+                      {isPollNotice ? '닫기' : '확인'}
+                    </button>
+                  </div>
+                )
+              })()}
             </div>
           </div>
         )}
