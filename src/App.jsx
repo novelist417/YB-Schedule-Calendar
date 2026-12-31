@@ -9990,96 +9990,14 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                       )
                     })()}
 
-                    <div className="recap-stats-grid">
-                      <div className="recap-stat-card">
-                        <span className="recap-stat-label">참석한 YB 일정</span>
-                        <strong className="recap-stat-value">{attendedPast.length}회</strong>
+                    <div className="archive-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                      <div>
+                        <span className="recap-stat-label" style={{ display: 'block', marginBottom: 4 }}>참석한 YB 일정</span>
+                        <strong className="recap-stat-value" style={{ fontSize: 26 }}>{attendedPast.length}회</strong>
                       </div>
-                      <div className="recap-stat-card">
-                        <span className="recap-stat-label">가장 많이 본 유형</span>
-                        <strong className="recap-stat-value" style={{ fontSize: 20 }}>
-                          {topTypeEntry ? topTypeEntry[0] : '-'}
-                        </strong>
-                        <span className="recap-stat-sub">
-                          {topTypeEntry ? `${topTypeEntry[1]}회 참석` : '다녀온 일정이 쌓이면 표시돼요'}
-                        </span>
-                      </div>
-                      <div className="recap-stat-card">
-                        <span className="recap-stat-label">가장 많이 들은 곡</span>
-                        <strong className="recap-stat-value" style={{ fontSize: 19, overflowWrap: 'anywhere' }}>
-                          {topHeardSongs[0] ? topHeardSongs[0].title : '-'}
-                        </strong>
-                        <span className="recap-stat-sub">
-                          {topHeardSongs[0]
-                            ? `${topHeardSongs[0].count}회 · 총 ${topHeardSongs.length}곡 관람`
-                            : '셋리스트가 등록되면 집계돼요'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="recap-members-card">
-                      <div className="recap-members-head">
-                        <strong>멤버별 만난 횟수</strong>
-                        <span>{hasUnlabeledMembers ? '참가 멤버가 표시된 일정 기준' : '다녀온 공연 기준'}</span>
-                      </div>
-                      <div className="recap-member-grid">
-                        {memberCounts.map((member) => (
-                          <div
-                            className={member.isFullBand ? 'recap-member-item is-full-band' : 'recap-member-item'}
-                            key={member.name}
-                          >
-                            <div className="recap-member-top">
-                              <strong>{member.name}</strong>
-                              <span>{member.count}회</span>
-                            </div>
-                            <div className="recap-member-bar">
-                              <i style={{ width: `${member.count ? Math.max(12, Math.round((member.count / maxMemberCount) * 100)) : 0}%` }} />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="recap-members-card">
-                      <div className="recap-members-head">
-                        <strong>내가 가장 많이 들은 곡 순위</strong>
-                        <span>내가 참석한 공연 셋리스트 기준 · 총 {topHeardSongs.length}곡</span>
-                      </div>
-                      {topHeardSongs.length === 0 ? (
-                        <p style={{ margin: 0, fontSize: 12.5, color: '#888', lineHeight: 1.5 }}>
-                          참석한 공연에 셋리스트가 등록되면 가장 많이 들은 곡 순위가 자동으로 집계됩니다.
-                        </p>
-                      ) : (
-                        <>
-                          <div className="recap-songs-list">
-                            {displayedTopSongs.map((song, idx) => (
-                              <div className="recap-song-row" key={song.title}>
-                                <span className={idx < 3 ? 'recap-song-rank is-top' : 'recap-song-rank'}>
-                                  {idx + 1}
-                                </span>
-                                <div className="recap-song-main">
-                                  <strong className="recap-song-title">{song.title}</strong>
-                                  <div className="recap-song-bar">
-                                    <i style={{ width: `${Math.max(12, Math.round((song.count / maxSongCount) * 100))}%` }} />
-                                  </div>
-                                </div>
-                                <span className="recap-song-count">{song.count}회</span>
-                              </div>
-                            ))}
-                          </div>
-                          {topHeardSongs.length > 10 && (
-                            <div style={{ display: 'flex', justifyContent: 'center' }}>
-                              <button
-                                type="button"
-                                className="archive-card-btn"
-                                onClick={() => setShowAllTopSongs((prev) => !prev)}
-                              >
-                                {showAllTopSongs ? '상위 10곡만 보기' : `전체 ${topHeardSongs.length}곡 모두 보기`}
-                              </button>
-                            </div>
-                          )}
-                        </>
-                      )}
+                      <span style={{ fontSize: 12, color: '#888', lineHeight: 1.5 }}>
+                        가장 많이 들은 곡 순위 · 멤버별 만남 통계는 매년 연말 리캡에서 공개됩니다.
+                      </span>
                     </div>
 
                     {attendedUpcoming.length > 0 && (
@@ -13536,7 +13454,11 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
           })
           const topSongs = [...songMap.values()]
             .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'ko'))
-            .slice(0, 3)
+            .slice(0, 5)
+          const yearMemberCounts = YB_MEMBERS.map((member) => ({
+            name: member,
+            count: yearAttended.filter((s) => Array.isArray(s.members) && s.members.includes(member)).length,
+          }))
 
           return (
             <div className="overlay" style={{ zIndex: 1300, padding: 16 }} onClick={() => setShowYearRecapModal(false)}>
@@ -13577,6 +13499,18 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </div>
 
                   <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
+                    <div style={{ fontSize: 11.5, color: '#999', marginBottom: 8 }}>멤버별 만난 횟수</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                      {yearMemberCounts.map((mem) => (
+                        <div key={mem.name} style={{ textAlign: 'center', padding: '8px 4px', borderRadius: 8, background: '#0e0e0e', border: '1px solid #242424' }}>
+                          <div style={{ fontSize: 11, color: '#aaa', marginBottom: 2 }}>{mem.name}</div>
+                          <strong style={{ fontSize: 15, color: '#fff' }}>{mem.count}회</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
                     <div style={{ fontSize: 11.5, color: '#999', marginBottom: 4 }}>가장 많이 함께한 유형</div>
                     <strong style={{ fontSize: 17, color: '#fff' }}>
                       {topType ? `${topType[0]} (${topType[1]}회)` : '기록 없음'}
@@ -13584,7 +13518,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   </div>
 
                   <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
-                    <div style={{ fontSize: 11.5, color: '#999', marginBottom: 8 }}>올해 가장 많이 들은 곡 TOP 3</div>
+                    <div style={{ fontSize: 11.5, color: '#999', marginBottom: 8 }}>올해 가장 많이 들은 곡 TOP 5</div>
                     {topSongs.length === 0 ? (
                       <div style={{ fontSize: 12.5, color: '#888' }}>참석한 공연에 셋리스트가 등록되면 집계됩니다.</div>
                     ) : (
