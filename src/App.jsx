@@ -1066,6 +1066,19 @@ function App() {
   const [editingSetlistSchedule, setEditingSetlistSchedule] = useState(null)
   const [setlistDraft, setSetlistDraft] = useState('')
   const [setlistSaving, setSetlistSaving] = useState(false)
+  const [ybeezPolls, setYbeezPolls] = useState([])
+  const [ybeezPollResponses, setYbeezPollResponses] = useState([])
+  const [pollsLoading, setPollsLoading] = useState(false)
+  const [pollDrafts, setPollDrafts] = useState({})
+  const [pollSubmittingId, setPollSubmittingId] = useState('')
+  const [showNewPollForm, setShowNewPollForm] = useState(false)
+  const [newPollForm, setNewPollForm] = useState({
+    title: '',
+    description: '',
+    poll_type: 'free',
+    optionsText: '',
+  })
+  const [pollSaving, setPollSaving] = useState(false)
   const [guideImages, setGuideImages] = useState([])
   const [guideLoading, setGuideLoading] = useState(false)
   const [guideMessage, setGuideMessage] = useState('')
@@ -1297,6 +1310,16 @@ function App() {
   })
   const autoImportFileRef = useRef(null)
   const [showAddScheduleMenu, setShowAddScheduleMenu] = useState(false)
+
+  useEffect(() => {
+    if (page === 'archive') {
+      loadYbeezPolls()
+    }
+  }, [page])
+
+  useEffect(() => {
+    loadYbeezPolls()
+  }, [])
 
   useEffect(() => {
     if (!showTypeFilter && !showMonthPicker && !showAddScheduleMenu) return
@@ -3324,6 +3347,137 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
     if (schemaMissingNotice) {
       alert('기본 일정은 저장되었습니다.\n무대 시간·참가 멤버를 저장하려면 테스트 Supabase에 컬럼 추가 SQL을 1회 실행해 주세요.')
     }
+  }
+
+  async function loadYbeezPolls() {
+    setPollsLoading(true)
+    const { data: pollsData, error: pollsErr } = await supabase
+      .from('ybeez_polls')
+      .select('*')
+      .order('created_at', { ascending: false })
+    if (pollsErr) {
+      setPollsLoading(false)
+      return
+    }
+    const { data: responsesData } = await supabase
+      .from('ybeez_poll_responses')
+      .select('id, poll_id, user_id, answer_text, comment, created_at, updated_at')
+      .order('updated_at', { ascending: false })
+
+    setYbeezPolls(pollsData || [])
+    setYbeezPollResponses(responsesData || [])
+    setPollsLoading(false)
+  }
+
+  async function handleSubmitPollResponse(poll) {
+    if (!session?.user?.id) {
+      openAuthPrompt()
+      return
+    }
+    const draft = pollDrafts[poll.id] || {}
+    const answerText = String(draft.answer_text || '').trim()
+    const commentText = String(draft.comment || '').trim()
+    if (!answerText) {
+      alert(poll.poll_type === 'choice' ? '보기를 선택해 주세요.' : '답변을 입력해 주세요.')
+      return
+    }
+    setPollSubmittingId(poll.id)
+    const { error } = await supabase
+      .from('ybeez_poll_responses')
+      .upsert(
+        {
+          poll_id: poll.id,
+          user_id: session.user.id,
+          answer_text: answerText.slice(0, 80),
+          comment: commentText ? commentText.slice(0, 200) : null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'poll_id,user_id' }
+      )
+    setPollSubmittingId('')
+    if (error) {
+      alert(`응답 저장에 실패했습니다.\n${error.message}`)
+      return
+    }
+    await loadYbeezPolls()
+  }
+
+  async function handleDeletePollResponse(pollId) {
+    if (!session?.user?.id) return
+    setPollSubmittingId(pollId)
+    const { error } = await supabase
+      .from('ybeez_poll_responses')
+      .delete()
+      .eq('poll_id', pollId)
+      .eq('user_id', session.user.id)
+    setPollSubmittingId('')
+    if (error) {
+      alert(`응답 삭제에 실패했습니다.\n${error.message}`)
+      return
+    }
+    setPollDrafts((prev) => ({ ...prev, [pollId]: { answer_text: '', comment: '' } }))
+    await loadYbeezPolls()
+  }
+
+  async function handleCreateYbeezPoll(e) {
+    e.preventDefault()
+    if (!isAdmin) return
+    const title = newPollForm.title.trim()
+    if (!title) {
+      alert('설문 제목을 입력해 주세요.')
+      return
+    }
+    const options = newPollForm.poll_type === 'choice'
+      ? newPollForm.optionsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : []
+    if (newPollForm.poll_type === 'choice' && options.length < 2) {
+      alert('선택지 투표형은 보기를 2개 이상(한 줄에 하나씩) 입력해 주세요.')
+      return
+    }
+    setPollSaving(true)
+    const { error } = await supabase.from('ybeez_polls').insert({
+      title,
+      description: newPollForm.description.trim() || null,
+      poll_type: newPollForm.poll_type,
+      options: options.length ? options : null,
+      is_active: true,
+      is_published: true,
+    })
+    setPollSaving(false)
+    if (error) {
+      alert(`설문 등록에 실패했습니다.\n${error.message}`)
+      return
+    }
+    setNewPollForm({ title: '', description: '', poll_type: 'free', optionsText: '' })
+    setShowNewPollForm(false)
+    await loadYbeezPolls()
+  }
+
+  async function handleTogglePollActive(poll) {
+    if (!isAdmin) return
+    const { error } = await supabase
+      .from('ybeez_polls')
+      .update({ is_active: !poll.is_active })
+      .eq('id', poll.id)
+    if (error) {
+      alert(`상태 변경에 실패했습니다.\n${error.message}`)
+      return
+    }
+    await loadYbeezPolls()
+  }
+
+  async function handleDeleteYbeezPoll(poll) {
+    if (!isAdmin) return
+    if (!window.confirm(`"${poll.title}" 설문을 삭제할까요? 참여 내역도 함께 삭제됩니다.`)) return
+    const { error } = await supabase.from('ybeez_polls').delete().eq('id', poll.id)
+    if (error) {
+      alert(`설문 삭제에 실패했습니다.\n${error.message}`)
+      return
+    }
+    await loadYbeezPolls()
   }
 
   function openSetlistEditor(schedule) {
@@ -9454,29 +9608,42 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 >
                   셋리스트 아카이브 ({nonRecurring.filter((s) => String(s.setlist || '').trim()).length})
                 </button>
-              </div>
-
-              <div className="archive-filter-row">
-                <div className="archive-year-chips" role="group" aria-label="연도 선택">
+                {(isAdmin || ybeezPolls.some((p) => p.is_published !== false)) && (
                   <button
                     type="button"
-                    className={archiveYear === 'all' ? 'archive-year-chip active' : 'archive-year-chip'}
-                    onClick={() => setArchiveYear('all')}
+                    role="tab"
+                    aria-selected={archiveTab === 'poll'}
+                    className={archiveTab === 'poll' ? 'archive-tab active' : 'archive-tab'}
+                    onClick={() => setArchiveTab('poll')}
                   >
-                    전체 기간
+                    YBEEZ 설문 · 어워즈{ybeezPolls.filter((p) => p.is_published !== false && p.is_active).length > 0 ? ` (${ybeezPolls.filter((p) => p.is_published !== false && p.is_active).length})` : ''}
                   </button>
-                  {availableYears.map((y) => (
+                )}
+              </div>
+
+              {archiveTab !== 'poll' && (
+                <div className="archive-filter-row">
+                  <div className="archive-year-chips" role="group" aria-label="연도 선택">
                     <button
                       type="button"
-                      key={y}
-                      className={archiveYear === y ? 'archive-year-chip active' : 'archive-year-chip'}
-                      onClick={() => setArchiveYear(y)}
+                      className={archiveYear === 'all' ? 'archive-year-chip active' : 'archive-year-chip'}
+                      onClick={() => setArchiveYear('all')}
                     >
-                      {y}년
+                      전체 기간
                     </button>
-                  ))}
+                    {availableYears.map((y) => (
+                      <button
+                        type="button"
+                        key={y}
+                        className={archiveYear === y ? 'archive-year-chip active' : 'archive-year-chip'}
+                        onClick={() => setArchiveYear(y)}
+                      >
+                        {y}년
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {archiveTab === 'recap' ? (
                 !session?.user ? (
@@ -9661,7 +9828,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </div>
                   </>
                 )
-              ) : (
+              ) : archiveTab === 'setlist' ? (
                 <>
                   <div className="event-info-search-wrap">
                     <input
@@ -9811,6 +9978,275 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </div>
                   )}
                 </>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  {isAdmin && (
+                    <div className="archive-admin-add-box" style={{ justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: 12.5, color: '#ccc', fontWeight: 600 }}>
+                        🏆 YBEEZ 설문 · 어워즈 관리
+                      </span>
+                      <button
+                        type="button"
+                        className="save-schedule-button"
+                        style={{ width: 'auto', margin: 0, padding: '0 14px', height: 34, fontSize: 12 }}
+                        onClick={() => setShowNewPollForm((v) => !v)}
+                      >
+                        {showNewPollForm ? '닫기' : '+ 새 설문 / 어워즈 만들기'}
+                      </button>
+                    </div>
+                  )}
+
+                  {isAdmin && showNewPollForm && (
+                    <form className="archive-card" onSubmit={handleCreateYbeezPoll} style={{ borderColor: '#7b202d' }}>
+                      <strong style={{ fontSize: 15, color: '#fff' }}>새 설문 · 어워즈 등록</strong>
+                      <input
+                        value={newPollForm.title}
+                        onChange={(e) => setNewPollForm((p) => ({ ...p, title: e.target.value }))}
+                        placeholder="예: 🏆 2026 YB 어워즈 — 올해 가장 좋았던 YB 라이브 곡은?"
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 13 }}
+                      />
+                      <input
+                        value={newPollForm.description}
+                        onChange={(e) => setNewPollForm((p) => ({ ...p, description: e.target.value }))}
+                        placeholder="부가 설명 (예: 곡명과 기억에 남는 이유를 한 줄로 남겨주세요!)"
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 12.5 }}
+                      />
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={newPollForm.poll_type === 'free' ? 'archive-year-chip active' : 'archive-year-chip'}
+                          onClick={() => setNewPollForm((p) => ({ ...p, poll_type: 'free' }))}
+                        >
+                          자유 답변형 (곡명/공연명 + 한마디)
+                        </button>
+                        <button
+                          type="button"
+                          className={newPollForm.poll_type === 'choice' ? 'archive-year-chip active' : 'archive-year-chip'}
+                          onClick={() => setNewPollForm((p) => ({ ...p, poll_type: 'choice' }))}
+                        >
+                          선택지 투표형 (보기 고르기)
+                        </button>
+                      </div>
+                      {newPollForm.poll_type === 'choice' && (
+                        <textarea
+                          rows={4}
+                          value={newPollForm.optionsText}
+                          onChange={(e) => setNewPollForm((p) => ({ ...p, optionsText: e.target.value }))}
+                          placeholder="보기를 한 줄에 하나씩 입력해 주세요"
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid #353535', background: '#0c0c0c', color: '#fff', fontSize: 12.5, fontFamily: 'inherit', resize: 'vertical' }}
+                        />
+                      )}
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="archive-card-btn" onClick={() => setShowNewPollForm(false)}>취소</button>
+                        <button type="submit" className="save-schedule-button" style={{ width: 'auto', margin: 0, padding: '0 16px', height: 34 }} disabled={pollSaving}>
+                          {pollSaving ? '등록 중…' : '설문 열기'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {pollsLoading ? (
+                    <div className="empty-list">설문을 불러오는 중…</div>
+                  ) : ybeezPolls.filter((p) => isAdmin || p.is_published !== false).length === 0 ? (
+                    <div className="archive-card" style={{ textAlign: 'center', padding: '32px 18px', color: '#999', fontSize: 13 }}>
+                      현재 진행 중인 YBEEZ 설문 · 어워즈가 없습니다.
+                    </div>
+                  ) : (
+                    ybeezPolls
+                      .filter((p) => isAdmin || p.is_published !== false)
+                      .map((poll) => {
+                        const responses = ybeezPollResponses.filter((r) => r.poll_id === poll.id)
+                        const myResp = session?.user?.id
+                          ? responses.find((r) => r.user_id === session.user.id)
+                          : null
+                        const draft = pollDrafts[poll.id] ?? {
+                          answer_text: myResp?.answer_text || '',
+                          comment: myResp?.comment || '',
+                        }
+                        const countMap = new Map()
+                        if (poll.poll_type === 'choice' && Array.isArray(poll.options)) {
+                          poll.options.forEach((opt) => {
+                            const key = String(opt).replace(/\s+/g, '').toLowerCase()
+                            countMap.set(key, { label: String(opt), count: 0 })
+                          })
+                        }
+                        responses.forEach((r) => {
+                          const raw = String(r.answer_text || '').trim()
+                          if (!raw) return
+                          const key = raw.replace(/\s+/g, '').toLowerCase()
+                          const cur = countMap.get(key)
+                          if (cur) {
+                            cur.count += 1
+                          } else {
+                            countMap.set(key, { label: raw, count: 1 })
+                          }
+                        })
+                        const ranked = [...countMap.values()]
+                          .filter((item) => poll.poll_type === 'choice' || item.count > 0)
+                          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'ko'))
+                        const totalVotes = responses.length
+                        const maxVotes = Math.max(1, ...ranked.map((r) => r.count))
+                        const comments = responses.filter((r) => String(r.comment || '').trim().length > 0)
+
+                        return (
+                          <article key={poll.id} className="archive-card" style={{ borderColor: poll.is_active ? '#5b222c' : '#2a2a2a' }}>
+                            <div className="archive-card-top">
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                                  <span
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: 999,
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      background: poll.is_active ? 'rgba(123, 32, 45, 0.35)' : '#242424',
+                                      color: poll.is_active ? '#f4bcc4' : '#999',
+                                      border: poll.is_active ? '1px solid #7b202d' : '1px solid #353535',
+                                    }}
+                                  >
+                                    {poll.is_active ? '진행 중' : '마감'}
+                                  </span>
+                                  <span style={{ fontSize: 12, color: '#999' }}>총 {totalVotes}명 참여</span>
+                                </div>
+                                <strong style={{ fontSize: 16, color: '#fff', display: 'block' }}>{poll.title}</strong>
+                                {poll.description && (
+                                  <p style={{ margin: '5px 0 0', fontSize: 12.5, color: '#aaa', lineHeight: 1.5 }}>
+                                    {poll.description}
+                                  </p>
+                                )}
+                              </div>
+                              {isAdmin && (
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                  <button type="button" className="archive-card-btn" onClick={() => handleTogglePollActive(poll)}>
+                                    {poll.is_active ? '마감하기' : '다시 열기'}
+                                  </button>
+                                  <button type="button" className="archive-card-btn" style={{ color: '#ff9aaa' }} onClick={() => handleDeleteYbeezPoll(poll)}>
+                                    삭제
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {poll.is_active && (
+                              <div style={{ padding: 12, borderRadius: 10, background: '#0e0e0e', border: '1px solid #262626', display: 'flex', flexDirection: 'column', gap: 9 }}>
+                                {!session?.user ? (
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: 12.5, color: '#bbb' }}>로그인하면 1인 1표로 참여하고 언제든 수정할 수 있어요.</span>
+                                    <button type="button" className="archive-card-btn" onClick={openAuthPrompt}>
+                                      로그인하고 참여하기
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    {poll.poll_type === 'choice' && Array.isArray(poll.options) ? (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                                        {poll.options.map((opt) => {
+                                          const selected = draft.answer_text === opt
+                                          return (
+                                            <button
+                                              type="button"
+                                              key={opt}
+                                              className={selected ? 'form-member-chip active' : 'form-member-chip'}
+                                              onClick={() =>
+                                                setPollDrafts((prev) => ({
+                                                  ...prev,
+                                                  [poll.id]: { ...draft, answer_text: opt },
+                                                }))
+                                              }
+                                            >
+                                              {opt}
+                                            </button>
+                                          )
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <input
+                                        value={draft.answer_text}
+                                        onChange={(e) =>
+                                          setPollDrafts((prev) => ({
+                                            ...prev,
+                                            [poll.id]: { ...draft, answer_text: e.target.value },
+                                          }))
+                                        }
+                                        placeholder="곡 제목 또는 공연명을 입력해 주세요 (예: 나는 나비)"
+                                        style={{ width: '100%', boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid #353535', background: '#141414', color: '#fff', fontSize: 13 }}
+                                      />
+                                    )}
+                                    <input
+                                      value={draft.comment}
+                                      onChange={(e) =>
+                                        setPollDrafts((prev) => ({
+                                          ...prev,
+                                          [poll.id]: { ...draft, comment: e.target.value },
+                                        }))
+                                      }
+                                      placeholder="이유나 한마디를 남겨보세요 (선택)"
+                                      style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #2b2b2b', background: '#141414', color: '#ddd', fontSize: 12.5 }}
+                                    />
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                                      {myResp && (
+                                        <button
+                                          type="button"
+                                          className="archive-card-btn"
+                                          disabled={pollSubmittingId === poll.id}
+                                          onClick={() => handleDeletePollResponse(poll.id)}
+                                        >
+                                          내 답변 취소
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="save-schedule-button"
+                                        style={{ width: 'auto', margin: 0, padding: '0 15px', height: 34, fontSize: 12.5 }}
+                                        disabled={pollSubmittingId === poll.id}
+                                        onClick={() => handleSubmitPollResponse(poll)}
+                                      >
+                                        {pollSubmittingId === poll.id ? '저장 중…' : myResp ? '내 답변 수정' : '투표 / 등록하기'}
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            )}
+
+                            {ranked.length > 0 && (
+                              <div className="recap-songs-list" style={{ marginTop: 2 }}>
+                                {ranked.slice(0, 10).map((entry, idx) => {
+                                  const pct = totalVotes > 0 ? Math.round((entry.count / totalVotes) * 100) : 0
+                                  return (
+                                    <div className="recap-song-row" key={entry.label}>
+                                      <span className={idx < 3 ? 'recap-song-rank is-top' : 'recap-song-rank'}>
+                                        {idx === 0 && entry.count > 0 ? '🏆' : idx + 1}
+                                      </span>
+                                      <div className="recap-song-main">
+                                        <strong className="recap-song-title">{entry.label}</strong>
+                                        <div className="recap-song-bar">
+                                          <i style={{ width: `${entry.count ? Math.max(8, Math.round((entry.count / maxVotes) * 100)) : 0}%` }} />
+                                        </div>
+                                      </div>
+                                      <span className="recap-song-count">{entry.count}표 ({pct}%)</span>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
+
+                            {comments.length > 0 && (
+                              <div style={{ marginTop: 6, paddingTop: 10, borderTop: '1px solid #222', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <strong style={{ fontSize: 12, color: '#aaa' }}>YBEEZ 한마디 ({comments.length})</strong>
+                                {comments.slice(0, 12).map((c) => (
+                                  <div key={c.id} style={{ padding: '8px 10px', borderRadius: 8, background: '#0e0e0e', border: '1px solid #202020', fontSize: 12.5, lineHeight: 1.5, color: '#ddd' }}>
+                                    <strong style={{ color: '#ea8e9c', marginRight: 6 }}>{c.answer_text}</strong>
+                                    <span>{c.comment}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </article>
+                        )
+                      })
+                  )}
+                </div>
               )}
             </section>
           )
