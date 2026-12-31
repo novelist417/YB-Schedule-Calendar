@@ -13539,20 +13539,27 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             .slice(0, 3)
 
           return (
-            <div className="overlay" style={{ zIndex: 1300 }} onClick={() => setShowYearRecapModal(false)}>
+            <div className="overlay" style={{ zIndex: 1300, padding: 16 }} onClick={() => setShowYearRecapModal(false)}>
               <div
-                className="sheet"
+                className="bottom-sheet"
                 style={{
+                  width: 'min(440px, 100%)',
                   maxWidth: 440,
-                  background: 'radial-gradient(circle at 80% 10%, rgba(123, 32, 45, 0.35) 0%, rgba(123, 32, 45, 0) 55%), #0c0c0c',
+                  maxHeight: '88dvh',
+                  overflowY: 'auto',
+                  boxSizing: 'border-box',
+                  padding: '24px 22px 20px',
+                  borderRadius: 18,
+                  background: 'radial-gradient(circle at 80% 10%, rgba(123, 32, 45, 0.35) 0%, rgba(123, 32, 45, 0) 55%), #121212',
                   border: '1px solid #5c202a',
+                  boxShadow: '0 22px 54px rgba(0, 0, 0, 0.55)',
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="sheet-header">
+                <div className="sheet-header" style={{ marginBottom: 16 }}>
                   <div>
-                    <span className="sheet-eyebrow">YB YEAR-END RECAP</span>
-                    <h2>{targetRecapYear} 나의 YB 연말 리캡</h2>
+                    <span className="sheet-eyebrow" style={{ display: 'block', fontSize: 11, fontWeight: 800, color: '#ea8e9c', letterSpacing: '0.6px', marginBottom: 4 }}>YB YEAR-END RECAP</span>
+                    <h2 style={{ margin: 0, fontSize: 20, color: '#fff' }}>{targetRecapYear} 나의 YB 연말 리캡</h2>
                   </div>
                   <button type="button" className="close-button" onClick={() => setShowYearRecapModal(false)} aria-label="닫기">×</button>
                 </div>
