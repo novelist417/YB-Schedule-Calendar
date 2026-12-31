@@ -1148,6 +1148,7 @@ function App() {
   const [archiveAddScheduleId, setArchiveAddScheduleId] = useState('')
   const [editingSetlistSchedule, setEditingSetlistSchedule] = useState(null)
   const [setlistDraft, setSetlistDraft] = useState('')
+  const [showYearRecapModal, setShowYearRecapModal] = useState(false)
   const [setlistSaving, setSetlistSaving] = useState(false)
   const [ybeezPolls, setYbeezPolls] = useState([])
   const [ybeezPollResponses, setYbeezPollResponses] = useState([])
@@ -9866,8 +9867,8 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             <section className="schedule-list-page archive-page">
               <div className="list-page-header">
                 <div>
-                  <p className="page-eyebrow">ARCHIVE &amp; RECAP</p>
-                  <h1>아카이브 · 내 리캡</h1>
+                  <p className="page-eyebrow">ARCHIVE &amp; LOG</p>
+                  <h1>아카이브 · 내 관람 기록</h1>
                   <p className="page-description">
                     내가 다녀온 YB 무대 기록과 멤버별 만남, 공연 셋리스트를 한곳에 모아봅니다.
                   </p>
@@ -9882,7 +9883,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                   className={archiveTab === 'recap' ? 'archive-tab active' : 'archive-tab'}
                   onClick={() => setArchiveTab('recap')}
                 >
-                  내 참석 리캡
+                  내 관람 기록
                 </button>
                 <button
                   type="button"
@@ -9938,12 +9939,57 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                     </p>
                     <div>
                       <button type="button" className="login-required-button" style={{ width: 'auto', padding: '10px 18px' }} onClick={openAuthPrompt}>
-                        로그인하고 내 리캡 보기
+                        로그인하고 내 관람 기록 보기
                       </button>
                     </div>
                   </div>
                 ) : (
                   <>
+                    {(() => {
+                      const now = new Date()
+                      const m = now.getMonth() + 1
+                      const d = now.getDate()
+                      const isYearEndSeason = (m === 12 && d >= 20) || (m === 1 && d <= 10)
+                      const targetRecapYear = m === 1 ? String(now.getFullYear() - 1) : String(now.getFullYear())
+                      const canShowYearEndBanner =
+                        (isYearEndSeason || isAdmin) && (isAdmin || targetRecapYear !== '2026')
+                      if (!canShowYearEndBanner) return null
+                      return (
+                        <div
+                          className="archive-card"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                            borderColor: '#7b202d',
+                            background: 'linear-gradient(135deg, rgba(123, 32, 45, 0.24) 0%, #121212 75%)',
+                          }}
+                        >
+                          <div>
+                            <strong style={{ fontSize: 14.5, color: '#fff', display: 'block', marginBottom: 3 }}>
+                              🎉 {targetRecapYear} 연말 리캡이 열렸습니다!
+                            </strong>
+                            <span style={{ fontSize: 12.5, color: '#ccc' }}>
+                              올 한 해 나의 YB 관람 결산 카드를 한눈에 확인해 보세요.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="save-schedule-button"
+                            style={{ width: 'auto', margin: 0, padding: '0 15px', height: 34, fontSize: 12.5 }}
+                            onClick={() => {
+                              setArchiveYear(targetRecapYear)
+                              setShowYearRecapModal(true)
+                            }}
+                          >
+                            {targetRecapYear} 연말 리캡 보기
+                          </button>
+                        </div>
+                      )
+                    })()}
+
                     <div className="recap-stats-grid">
                       <div className="recap-stat-card">
                         <span className="recap-stat-label">참석한 YB 일정</span>
@@ -12984,7 +13030,7 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
                 {form.schedule_type !== '기념일' && form.schedule_type !== '예매일정' && (
                   <div className="form-member-field">
                       <div className="form-member-head">
-                        <span>참가 멤버 (리캡 집계용)</span>
+                        <span>참가 멤버 (관람 기록 집계용)</span>
                         <button
                           type="button"
                           className="form-member-all-btn"
@@ -13453,6 +13499,112 @@ Supabase의 recurring_schedule_overrides 테이블과 권한 설정을 확인해
             </div>
           </div>
         )}
+
+        {showYearRecapModal && session?.user && (() => {
+          const now = new Date()
+          const m = now.getMonth() + 1
+          const targetRecapYear = m === 1 ? String(now.getFullYear() - 1) : String(now.getFullYear())
+          const todayIso = getLocalTodayIso()
+          const yearAttended = schedules.filter(
+            (s) =>
+              isAttendanceEligibleSchedule(s) &&
+              attendanceStatuses[s.id] === '참석' &&
+              (s.event_date || '').startsWith(targetRecapYear) &&
+              (s.end_date || s.event_date || '') <= todayIso
+          )
+          const fullBand = yearAttended.filter(
+            (s) => Array.isArray(s.members) && YB_MEMBERS.every((mem) => s.members.includes(mem))
+          ).length
+          const typeMap = {}
+          yearAttended.forEach((s) => {
+            const t = s.schedule_type || '기타'
+            typeMap[t] = (typeMap[t] || 0) + 1
+          })
+          const topType = Object.entries(typeMap).sort((a, b) => b[1] - a[1])[0]
+          const songMap = new Map()
+          yearAttended.forEach((s) => {
+            const songs = parseSetlistLines(s.setlist)
+            const seen = new Set()
+            songs.forEach((song) => {
+              const key = song.replace(/\s+/g, '').toLowerCase()
+              if (!key || seen.has(key)) return
+              seen.add(key)
+              const cur = songMap.get(key)
+              if (cur) cur.count += 1
+              else songMap.set(key, { title: song, count: 1 })
+            })
+          })
+          const topSongs = [...songMap.values()]
+            .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'ko'))
+            .slice(0, 3)
+
+          return (
+            <div className="overlay" style={{ zIndex: 1300 }} onClick={() => setShowYearRecapModal(false)}>
+              <div
+                className="sheet"
+                style={{
+                  maxWidth: 440,
+                  background: 'radial-gradient(circle at 80% 10%, rgba(123, 32, 45, 0.35) 0%, rgba(123, 32, 45, 0) 55%), #0c0c0c',
+                  border: '1px solid #5c202a',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="sheet-header">
+                  <div>
+                    <span className="sheet-eyebrow">YB YEAR-END RECAP</span>
+                    <h2>{targetRecapYear} 나의 YB 연말 리캡</h2>
+                  </div>
+                  <button type="button" className="close-button" onClick={() => setShowYearRecapModal(false)} aria-label="닫기">×</button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
+                      <div style={{ fontSize: 11.5, color: '#999', marginBottom: 4 }}>참석한 YB 일정</div>
+                      <strong style={{ fontSize: 26, color: '#fff' }}>{yearAttended.length}회</strong>
+                    </div>
+                    <div style={{ padding: 14, borderRadius: 12, background: 'rgba(123, 32, 45, 0.16)', border: '1px solid #5c202a' }}>
+                      <div style={{ fontSize: 11.5, color: '#ea8e9c', marginBottom: 4 }}>YB 완전체 만남</div>
+                      <strong style={{ fontSize: 26, color: '#fff' }}>{fullBand}회</strong>
+                    </div>
+                  </div>
+
+                  <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
+                    <div style={{ fontSize: 11.5, color: '#999', marginBottom: 4 }}>가장 많이 함께한 유형</div>
+                    <strong style={{ fontSize: 17, color: '#fff' }}>
+                      {topType ? `${topType[0]} (${topType[1]}회)` : '기록 없음'}
+                    </strong>
+                  </div>
+
+                  <div style={{ padding: 14, borderRadius: 12, background: '#151515', border: '1px solid #2b2b2b' }}>
+                    <div style={{ fontSize: 11.5, color: '#999', marginBottom: 8 }}>올해 가장 많이 들은 곡 TOP 3</div>
+                    {topSongs.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: '#888' }}>참석한 공연에 셋리스트가 등록되면 집계됩니다.</div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {topSongs.map((song, idx) => (
+                          <div key={song.title} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, color: '#eee' }}>
+                            <span><strong style={{ color: '#ea8e9c', marginRight: 6 }}>{idx + 1}위</strong> {song.title}</span>
+                            <strong style={{ color: '#fff' }}>{song.count}회</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="important-notice-confirm"
+                  style={{ marginTop: 16 }}
+                  onClick={() => setShowYearRecapModal(false)}
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          )
+        })()}
 
         {showImportantNotice && importantNotice && (
           <div className="important-notice-overlay" onClick={closeImportantNotice}>
